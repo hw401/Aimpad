@@ -42,6 +42,7 @@ public sealed partial class MainWindow : Window
     private readonly WindowMessageSink messages;
     private readonly List<string> startupWarnings = new();
     private Controllers? controllers;
+    private SnapRingOverlay? snapRing;
     private Forms.NotifyIcon? tray;
     private bool ready, enabled = true, hotkeyRegistered, closed;
     private int hotkeyError;
@@ -119,6 +120,7 @@ public sealed partial class MainWindow : Window
         if (!hotkeyRegistered) startupWarnings.Add($"F8 全局快捷键注册失败（错误码 {hotkeyError}），可用窗口或托盘菜单暂停。");
         if (!smokeTest)
         {
+            snapRing = new SnapRingOverlay();
             tray = new Forms.NotifyIcon { Text = "MagicJoystick · 导航已启用", Icon = System.Drawing.SystemIcons.Application, Visible = true };
             var menu = new Forms.ContextMenuStrip();
             // WinForms tray callbacks are explicitly dispatched to the WinUI thread.
@@ -177,12 +179,18 @@ public sealed partial class MainWindow : Window
         if (enabled && connected && !smokeTest)
         {
             var searching = settings.SnapEnabled && state.Left.Length > settings.DeadZone;
-            var origin = searching ? desktop.Cursor : default;
-            var dpiScale = searching ? Native.DpiScaleAt(origin) : 1.0;
+            var needsDpi = searching || engine.SnapVisual.Active;
+            var origin = needsDpi ? desktop.Cursor : default;
+            var dpiScale = needsDpi ? Native.DpiScaleAt(origin) : 1.0;
             var effectiveRadius = settings.SnapRadius * dpiScale;
             var targets = searching ? snapshot.UsableTargets(foreground, scanNow).Where(t => t.Bounds.EdgeDistance(origin) <= effectiveRadius &&
                 NativeWindows.RootAt(t.Bounds.Center) == t.Window).ToArray() : Array.Empty<Target>();
             engine.Tick(state, targets, now, dt, dpiScale);
+            snapRing?.Update(engine.SnapVisual, dpiScale);
+        }
+        else
+        {
+            snapRing?.Hide();
         }
         if (now - lastUi < 150) return;
         lastUi = now;
@@ -199,6 +207,7 @@ public sealed partial class MainWindow : Window
         if (closed) return;
         enabled = !enabled;
         engine.Reset();
+        snapRing?.Hide();
         scanner.RequestRefresh(ScanRefreshReason.Explicit);
         ToggleButton.Content = enabled ? "暂停导航" : "恢复导航";
         RunStatus.Text = enabled ? "● 导航已启用" : "● 导航已暂停";
@@ -273,7 +282,7 @@ public sealed partial class MainWindow : Window
         tray?.ContextMenuStrip?.Dispose();
         tray?.Dispose();
         if (hotkeyRegistered) Native.UnregisterHotKey(handle, 1);
-        controllers?.Dispose(); messages.Dispose(); scanner.Dispose();
+        controllers?.Dispose(); snapRing?.Dispose(); messages.Dispose(); scanner.Dispose();
     }
 
     private static async Task<bool> WaitUntilAsync(Func<bool> condition, int timeoutMs, int pollMs = 40)

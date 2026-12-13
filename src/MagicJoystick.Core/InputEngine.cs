@@ -9,6 +9,21 @@ public interface IDesktopInput
     void TaskView();
 }
 
+public readonly record struct SnapVisualState(bool Active, Vec Position, double SpeedDipPerSec, double RadiusDip, double Opacity)
+{
+    public const double MinRadiusDip = 18.0;
+    public const double MaxRadiusDip = 56.0;
+    public const double LowSpeedDipPerSec = 150.0;
+    public const double HighSpeedDipPerSec = 2600.0;
+
+    public static double RadiusForSpeed(double speedDipPerSec)
+    {
+        if (!double.IsFinite(speedDipPerSec) || speedDipPerSec <= LowSpeedDipPerSec) return MinRadiusDip;
+        var ratio = Math.Clamp((speedDipPerSec - LowSpeedDipPerSec) / (HighSpeedDipPerSec - LowSpeedDipPerSec), 0.0, 1.0);
+        return MinRadiusDip + (MaxRadiusDip - MinRadiusDip) * ratio;
+    }
+}
+
 public sealed class TriggerGesture
 {
     private bool down, fired;
@@ -37,13 +52,14 @@ public sealed class TriggerGesture
 public sealed class InputEngine(IDesktopInput desktop, Settings settings)
 {
     private readonly TriggerGesture leftTrigger = new(), rightTrigger = new();
-    private bool shoulders, armed, moving;
-    private Vec lastDirection, remainder;
-    private double nextSnap, scrollX, scrollY;
+    private bool shoulders, armed, moving, snapping;
+    private Vec lastDirection, remainder, snapStart, snapGoal;
+    private double nextSnap, scrollX, scrollY, snapStartMs, snapDurationMs, snapDpiScale = 1.0;
     private string? capturedId;
     private Box capturedBounds;
     private bool escapingCapture;
     public string LastAction { get; private set; } = "等待手柄回中";
+    public SnapVisualState SnapVisual { get; private set; }
 
     public void Reset()
     {
@@ -51,7 +67,44 @@ public sealed class InputEngine(IDesktopInput desktop, Settings settings)
         shoulders = false; armed = false; moving = false;
         remainder = default; scrollX = scrollY = 0;
         capturedId = null; capturedBounds = default; escapingCapture = false;
+        CancelSnap();
         LastAction = "等待手柄回中";
+    }
+
+    private void CancelSnap()
+    {
+        snapping = false;
+        SnapVisual = default;
+    }
+
+    private void CompleteSnapImmediately()
+    {
+        if (!snapping) return;
+        desktop.Move(snapGoal);
+        CancelSnap();
+    }
+
+    private void AdvanceSnap(double nowMs)
+    {
+        if (!snapping) return;
+        var t = snapDurationMs <= 0 ? 1.0 : Math.Clamp((nowMs - snapStartMs) / snapDurationMs, 0.0, 1.0);
+        if (t >= 1.0)
+        {
+            desktop.Move(snapGoal);
+            CancelSnap();
+            return;
+        }
+        // Ease-out cubic: fast launch (large ring) smoothly decelerating into target (minimum radius).
+        var oneMinusT = 1.0 - t;
+        var eased = 1.0 - oneMinusT * oneMinusT * oneMinusT;
+        var delta = snapGoal - snapStart;
+        var position = snapStart + delta * eased;
+        var speedPxPerSec = delta.Length / (snapDurationMs / 1000.0) * (3.0 * oneMinusT * oneMinusT);
+        var speedDipPerSec = speedPxPerSec / snapDpiScale;
+        var radiusDip = SnapVisualState.RadiusForSpeed(speedDipPerSec);
+        var opacity = t < 0.85 ? 1.0 : Math.Clamp((1.0 - t) / 0.15, 0.0, 1.0);
+        desktop.Move(position);
+        SnapVisual = new(true, position, speedDipPerSec, radiusDip, opacity);
     }
 
     public void Tick(ControllerState state, IReadOnlyList<Target> targets, double nowMs, double deltaSeconds, double dpiScale = 1.0)
@@ -69,40 +122,83 @@ public sealed class InputEngine(IDesktopInput desktop, Settings settings)
         if (left.Length > 0)
         {
             var direction = left.Normalized;
-            if (!moving || direction.Dot(lastDirection) < 0.65) nextSnap = nowMs;
-            var origin = desktop.Cursor;
-            if (escapingCapture && capturedId is not null && capturedBounds.EdgeDistance(origin) > effectiveRadius)
+            if (snapping)
             {
-                capturedId = null;
-                escapingCapture = false;
-            }
-            // Free movement is primary; magnetically capture a control once cursor approaches
-            // within the edge-proximity radius along the stick direction.
-            var excluded = escapingCapture ? capturedId : null;
-            var target = settings.SnapEnabled
-                ? SnapSelector.Find(origin, direction, targets, effectiveRadius, settings.ConeDegrees, excluded, 16.0 * scale, 6.0 * scale)
-                : null;
-            if (target is not null)
-            {
-                if (nowMs >= nextSnap)
+                if (!moving)
                 {
-                    desktop.Move(SnapSelector.LandingPoint(origin, target, targets, scale));
-                    capturedId = target.Id;
-                    capturedBounds = target.Bounds;
-                    escapingCapture = false;
-                    nextSnap = nowMs + (moving ? settings.RepeatMs : Math.Max(330, settings.RepeatMs));
-                    remainder = default;
-                    LastAction = "吸附 · " + target.Name;
+                    // Quick release-and-repush: settle current snap immediately so the new push chains cleanly.
+                    CompleteSnapImmediately();
+                    nextSnap = nowMs;
+                }
+                else if (direction.Dot(lastDirection) < 0.65)
+                {
+                    // Sharp direction change cancels the current glide immediately.
+                    CancelSnap();
+                    nextSnap = nowMs;
                 }
             }
-            else if (nowMs >= nextSnap)
+            else if (!moving || direction.Dot(lastDirection) < 0.65)
             {
-                if (capturedId is not null) escapingCapture = true;
-                var step = left * (settings.CursorSpeed * deltaSeconds) + remainder;
-                var whole = new Vec(Math.Truncate(step.X), Math.Truncate(step.Y));
-                remainder = step - whole;
-                desktop.Move(origin + whole);
-                LastAction = "自由移动";
+                nextSnap = nowMs;
+            }
+
+            if (snapping)
+            {
+                AdvanceSnap(nowMs);
+            }
+            else
+            {
+                var origin = desktop.Cursor;
+                if (escapingCapture && capturedId is not null && capturedBounds.EdgeDistance(origin) > effectiveRadius)
+                {
+                    capturedId = null;
+                    escapingCapture = false;
+                }
+                // Free movement is primary; magnetically capture a control once cursor approaches
+                // within the edge-proximity radius along the stick direction.
+                var excluded = escapingCapture ? capturedId : null;
+                var target = settings.SnapEnabled
+                    ? SnapSelector.Find(origin, direction, targets, effectiveRadius, settings.ConeDegrees, excluded, 16.0 * scale, 6.0 * scale)
+                    : null;
+                if (target is not null)
+                {
+                    if (nowMs >= nextSnap)
+                    {
+                        var goal = SnapSelector.LandingPoint(origin, target, targets, scale);
+                        capturedId = target.Id;
+                        capturedBounds = target.Bounds;
+                        escapingCapture = false;
+                        nextSnap = nowMs + (moving ? settings.RepeatMs : Math.Max(330, settings.RepeatMs));
+                        remainder = default;
+                        LastAction = "吸附 · " + target.Name;
+                        var distance = (goal - origin).Length;
+                        if (distance < 1.0)
+                        {
+                            desktop.Move(goal);
+                            CancelSnap();
+                        }
+                        else
+                        {
+                            snapStart = origin;
+                            snapGoal = goal;
+                            snapDpiScale = scale;
+                            snapDurationMs = Math.Clamp(60.0 + (distance / scale) * 0.45, 70.0, 180.0);
+                            // Start one frame into the curve so the first tick already glides visibly with zero lag.
+                            snapStartMs = nowMs - Math.Max(deltaSeconds * 1000.0, 8.0);
+                            snapping = true;
+                            AdvanceSnap(nowMs);
+                        }
+                    }
+                }
+                else if (nowMs >= nextSnap)
+                {
+                    if (capturedId is not null) escapingCapture = true;
+                    var step = left * (settings.CursorSpeed * deltaSeconds) + remainder;
+                    var whole = new Vec(Math.Truncate(step.X), Math.Truncate(step.Y));
+                    remainder = step - whole;
+                    desktop.Move(origin + whole);
+                    LastAction = "自由移动";
+                }
             }
             moving = true; lastDirection = direction;
         }
@@ -110,6 +206,7 @@ public sealed class InputEngine(IDesktopInput desktop, Settings settings)
         {
             moving = false; remainder = default;
             if (escapingCapture) { capturedId = null; escapingCapture = false; }
+            if (snapping) AdvanceSnap(nowMs);
         }
 
         var right = state.Right.WithDeadZone(settings.DeadZone);
@@ -144,6 +241,8 @@ public sealed class InputEngine(IDesktopInput desktop, Settings settings)
     {
         var click = trigger.Update(pressure, nowMs, settings.LongPressMs);
         if (!click.HasValue) return;
+        // If user clicks mid-glide, settle onto the target immediately before clicking.
+        if (snapping) CompleteSnapImmediately();
         desktop.Click(click.Value);
         LastAction = click.Value ? "右键" : "左键";
     }

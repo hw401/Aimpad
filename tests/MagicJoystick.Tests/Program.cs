@@ -196,22 +196,68 @@ var tests = new (string Name, Action Run)[]
     {
         var (d, e) = Engine(); e.Tick(State(lt: 1), [], 10, 0.016); e.Reset(); e.Tick(default, [], 1000, 0.016); Equal(0, d.Clicks.Count);
     }),
-    ("左摇杆先吸附并在重复间隔内停住", () =>
+    ("左摇杆平滑吸附并在重复间隔内停住", () =>
     {
         var (d, e) = Engine(); Target[] targets = [T("first", 80, 0), T("second", 160, 0)];
-        e.Tick(State(lx: 1), targets, 10, 0.016); Near(80, d.Cursor.X);
-        e.Tick(State(lx: 1), targets, 100, 0.016); Near(80, d.Cursor.X);
-        e.Tick(State(lx: 1), targets, 400, 0.016); Near(160, d.Cursor.X);
+        e.Tick(State(lx: 1), targets, 10, 0.016); True(d.Cursor.X > 0 && d.Cursor.X < 80); True(e.SnapVisual.Active);
+        e.Tick(State(lx: 1), targets, 150, 0.016); Near(80, d.Cursor.X); True(!e.SnapVisual.Active);
+        e.Tick(State(lx: 1), targets, 250, 0.016); Near(80, d.Cursor.X);
+        e.Tick(State(lx: 1), targets, 400, 0.016); True(d.Cursor.X > 80 && d.Cursor.X < 160);
+        e.Tick(State(lx: 1), targets, 550, 0.016); Near(160, d.Cursor.X);
     }),
     ("吸附后无下一控件也不会立即漂移", () =>
     {
         var (d, e) = Engine(); e.Tick(State(lx: 1), [T("only", 80, 0)], 10, 0.016);
-        e.Tick(State(lx: 1), [T("only", 80, 0)], 20, 0.016); Near(80, d.Cursor.X);
+        e.Tick(State(lx: 1), [T("only", 80, 0)], 150, 0.016); Near(80, d.Cursor.X);
+        e.Tick(State(lx: 1), [T("only", 80, 0)], 200, 0.016); Near(80, d.Cursor.X);
     }),
-    ("松开再推可以立即导航", () =>
+    ("松开再推可以立即衔接下一目标", () =>
     {
         var (d, e) = Engine(); Target[] targets = [T("first", 80, 0), T("second", 160, 0)];
-        e.Tick(State(lx: 1), targets, 10, 0.016); e.Tick(default, targets, 30, 0.016); e.Tick(State(lx: 1), targets, 40, 0.016); Near(160, d.Cursor.X);
+        e.Tick(State(lx: 1), targets, 10, 0.016);
+        e.Tick(default, targets, 30, 0.016);
+        e.Tick(State(lx: 1), targets, 40, 0.016); True(d.Cursor.X > 80 && d.Cursor.X < 160);
+        e.Tick(default, targets, 200, 0.016); Near(160, d.Cursor.X);
+    }),
+    ("吸附过程松开摇杆仍平滑滑行到位并随速度缩放圆圈半径", () =>
+    {
+        var (d, e) = Engine(new Settings { SnapRadius = 150 });
+        Target[] targets = [T("target", 140, 0)];
+        e.Tick(State(lx: 1), targets, 10, 0.008);
+        True(e.SnapVisual.Active);
+        var fastRadius = e.SnapVisual.RadiusDip;
+        var fastSpeed = e.SnapVisual.SpeedDipPerSec;
+        True(fastRadius > SnapVisualState.MinRadiusDip);
+        // Release stick mid-glide: cursor keeps smoothly gliding and decelerating, ring shrinks toward MinRadiusDip.
+        e.Tick(default, targets, 100, 0.008);
+        True(e.SnapVisual.Active);
+        True(e.SnapVisual.SpeedDipPerSec < fastSpeed);
+        True(e.SnapVisual.RadiusDip < fastRadius && e.SnapVisual.RadiusDip >= SnapVisualState.MinRadiusDip);
+        // Settle completely.
+        e.Tick(default, targets, 200, 0.008);
+        Near(140, d.Cursor.X); True(!e.SnapVisual.Active);
+    }),
+    ("低速移动时圆圈半径稳定显示为最小半径", () =>
+    {
+        Near(SnapVisualState.MinRadiusDip, SnapVisualState.RadiusForSpeed(0));
+        Near(SnapVisualState.MinRadiusDip, SnapVisualState.RadiusForSpeed(SnapVisualState.LowSpeedDipPerSec));
+        Near(SnapVisualState.MaxRadiusDip, SnapVisualState.RadiusForSpeed(SnapVisualState.HighSpeedDipPerSec * 2));
+        True(SnapVisualState.RadiusForSpeed(1200) > SnapVisualState.RadiusForSpeed(400));
+    }),
+    ("平滑吸附途中点击扳机会先精确落位再点击", () =>
+    {
+        var (d, e) = Engine(); Target[] targets = [T("btn", 80, 0)];
+        e.Tick(State(lx: 1), targets, 10, 0.016); True(d.Cursor.X < 80);
+        e.Tick(State(lt: 1), targets, 20, 0.016);
+        e.Tick(default, targets, 30, 0.016);
+        Near(80, d.Cursor.X); Equal(false, d.Clicks.Single()); True(!e.SnapVisual.Active);
+    }),
+    ("平滑吸附途中反向推摇杆会立即取消当前吸附", () =>
+    {
+        var (d, e) = Engine(); Target[] targets = [T("btn", 80, 0)];
+        e.Tick(State(lx: 1), targets, 10, 0.016); var midX = d.Cursor.X; True(midX > 0 && midX < 80);
+        e.Tick(State(lx: -1), targets, 20, 0.016);
+        True(d.Cursor.X < midX); True(!e.SnapVisual.Active); Equal("自由移动", e.LastAction);
     }),
     ("无控件时自由移动且对卡顿限速", () =>
     {
@@ -257,15 +303,17 @@ var tests = new (string Name, Action Run)[]
         Near(50, d.Cursor.X); Equal("自由移动", e.LastAction);
         e.Tick(State(lx: 1), targets, 60, 0.05); // Moves +50 -> x=100 (edge dist 50 <= 60 next tick)
         Near(100, d.Cursor.X); Equal("自由移动", e.LastAction);
-        e.Tick(State(lx: 1), targets, 110, 0.05); // Now within 60px of edge -> captures!
-        Near(160, d.Cursor.X); Equal("吸附 · far", e.LastAction);
+        e.Tick(State(lx: 1), targets, 110, 0.05); // Now within 60px of edge -> starts smooth capture!
+        True(d.Cursor.X > 100 && d.Cursor.X <= 160); Equal("吸附 · far", e.LastAction);
+        e.Tick(State(lx: 1), targets, 260, 0.016); // Settles on target
+        Near(160, d.Cursor.X);
     }),
     ("磁吸后继续推摇杆可顺畅滑出且不会粘连吸回原控件", () =>
     {
         var (d, e) = Engine(new Settings { SnapRadius = 80, RepeatMs = 150, CursorSpeed = 1000 });
         Target[] targets = [new("box", "box", new Box(50, -10, 40, 20), 0)]; // Center (70, 0), right edge 90
-        e.Tick(State(lx: 1), targets, 10, 0.016); Near(70, d.Cursor.X); // Captured
-        e.Tick(State(lx: 1), targets, 100, 0.016); Near(70, d.Cursor.X); // In detent hold
+        e.Tick(State(lx: 1), targets, 10, 0.016); True(e.SnapVisual.Active); // Captured, gliding
+        e.Tick(State(lx: 1), targets, 150, 0.016); Near(70, d.Cursor.X); // Settled in detent hold
         e.Tick(State(lx: 1), targets, 400, 0.05); True(d.Cursor.X > 90); Equal("自由移动", e.LastAction); // Escaped
         // Curving back toward the dismissed control while still within SnapRadius must not sticky re-capture it.
         var escapedX = d.Cursor.X;
@@ -278,7 +326,8 @@ var tests = new (string Name, Action Run)[]
         Target[] targets = [T("btn", 100, 0)]; // Left edge at x=90
         e.Tick(State(lx: 1), targets, 10, 0.016, dpiScale: 1.0); True(d.Cursor.X < 50); // 90 > 50 -> free move
         var (d2, e2) = Engine(new Settings { SnapRadius = 50 });
-        e2.Tick(State(lx: 1), targets, 10, 0.016, dpiScale: 2.0); Near(100, d2.Cursor.X); // 90 <= 100 -> captured
+        e2.Tick(State(lx: 1), targets, 10, 0.016, dpiScale: 2.0); True(e2.SnapVisual.Active); // 90 <= 100 -> captured
+        e2.Tick(State(lx: 1), targets, 200, 0.016, dpiScale: 2.0); Near(100, d2.Cursor.X);
     }),
     ("嵌套控件共边或内边距容差内优先选中内层小控件，且与顺序无关", () =>
     {
@@ -300,7 +349,8 @@ var tests = new (string Name, Action Run)[]
         True(wide.Bounds.Contains(landing));
         Near(80, landing.X); Near(0, landing.Y);
         var (d, e) = Engine(new Settings { SnapRadius = 80 });
-        e.Tick(State(lx: 1), [wide], 10, 0.016);
+        e.Tick(State(lx: 1), [wide], 10, 0.016); True(e.SnapVisual.Active);
+        e.Tick(State(lx: 1), [wide], 200, 0.016);
         Near(80, d.Cursor.X); Near(0, d.Cursor.Y);
     }),
     ("父控件中心被内层子控件覆盖时安全落点自动避开子控件", () =>
