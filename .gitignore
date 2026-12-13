@@ -1,0 +1,9 @@
+**/bin/
+**/obj/
+.vs/
+artifacts/
+*.user
+.dotnet/
+*-build.log
+smoke-crash.log
+.packages/

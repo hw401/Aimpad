@@ -1,0 +1,371 @@
+using MagicJoystick.Core;
+
+var tests = new (string Name, Action Run)[]
+{
+    ("分段遍历 3000 个兄弟节点全部完成且不重复", () =>
+    {
+        var root = new TestNode(-1); for (var i = 0; i < 3000; i++) root.Add(new(i));
+        var walk = new IncrementalTreeWalk<TestNode>(root); var seen = new HashSet<int>(); var slices = 0;
+        while (!walk.Complete && slices++ < 1000)
+            for (var step = 0; step < 17 && !walk.Complete; step++) walk.Step(node => True(seen.Add(node.Id)), node => node.Children.FirstOrDefault(), NextNode);
+        True(walk.Complete); Equal(3001, seen.Count); Equal(3001, walk.Visited); True(slices > 1); True(seen.Contains(2999));
+    }),
+    ("宽树不会先枚举全部兄弟节点", () =>
+    {
+        var root = new TestNode(-1); for (var i = 0; i < 3000; i++) root.Add(new(i));
+        var walk = new IncrementalTreeWalk<TestNode>(root); var navigationCalls = 0;
+        for (var step = 0; step < 3; step++) walk.Step(_ => { }, node => { navigationCalls++; return node.Children.FirstOrDefault(); }, NextNode);
+        Equal(1, navigationCalls); Equal(2, walk.Visited); True(!walk.Complete);
+    }),
+    ("深树分段遍历无需递归且能完成", () =>
+    {
+        var root = new TestNode(0); var current = root;
+        for (var i = 1; i <= 1500; i++) { var child = new TestNode(i); current.Add(child); current = child; }
+        var walk = new IncrementalTreeWalk<TestNode>(root);
+        while (walk.Step(_ => { }, node => node.Children.FirstOrDefault(), NextNode)) { }
+        Equal(1501, walk.Visited); True(walk.Complete);
+    }),
+    ("属性读取失败后仍可继续进入子树", () =>
+    {
+        var root = new TestNode(0); root.Add(new(1)); var walk = new IncrementalTreeWalk<TestNode>(root); var seen = new List<int>();
+        try { walk.Step(_ => throw new InvalidOperationException(), node => node.Children.FirstOrDefault(), NextNode); } catch (InvalidOperationException) { }
+        while (walk.Step(node => seen.Add(node.Id), node => node.Children.FirstOrDefault(), NextNode)) { }
+        Equal(1, seen.Single());
+    }),
+    ("事件合并保留结构和属性原因", () =>
+    {
+        var gate = new ScanRefreshGate();
+        Parallel.For(0, 200, i => gate.Signal(i % 2 == 0 ? ScanRefreshReason.Structure : ScanRefreshReason.Property));
+        Equal(ScanRefreshReason.Structure | ScanRefreshReason.Property, gate.Consume(0)); Equal(ScanRefreshReason.None, gate.Consume(1));
+    }),
+    ("持续事件不会使刷新无限延期", () =>
+    {
+        var gate = new ScanRefreshGate(); gate.Signal(ScanRefreshReason.Startup); gate.Consume(0); var batches = 0;
+        for (var now = 1; now <= 250; now++) { gate.Signal(ScanRefreshReason.Property); if (gate.Consume(now) != ScanRefreshReason.None) batches++; }
+        Equal(3, batches); Equal(ScanRefreshReason.Property, gate.Consume(320));
+    }),
+    ("有交互模式的 Pane Group Document 不再按类型排除", () =>
+    {
+        True(ScanPolicy.IsActionable(false, true, true, false, false, false));
+        True(ScanPolicy.IsActionable(false, true, false, true, false, false));
+        True(!ScanPolicy.IsActionable(false, true, false, false, true, false));
+        True(!ScanPolicy.IsActionable(true, false, true, true, true, true));
+        True(ScanPolicy.IsActionable(false, false, false, false, false, true));
+    }),
+    ("切换前台后旧应用缓存被排除任务栏保留", () =>
+    {
+        True(!ScanPolicy.IsUsable(ScanScope.Desktop, 1, 2, false)); True(ScanPolicy.IsUsable(ScanScope.Taskbar, 1, 2, false));
+        True(!ScanPolicy.IsUsable(ScanScope.Foreground, 1, 2, false)); True(!ScanPolicy.IsUsable(ScanScope.Attention, 1, 2, false));
+        True(ScanPolicy.IsUsable(ScanScope.Foreground, 2, 2, false));
+    }),
+    ("桌面任务栏仅响应启动和应用窗口生命周期", () =>
+    {
+        True(ScanPolicy.ShouldRefreshShell(ScanRefreshReason.Startup));
+        True(ScanPolicy.ShouldRefreshShell(ScanRefreshReason.WindowLifecycle));
+        True(ScanPolicy.ShouldRefreshShell(ScanRefreshReason.Focus | ScanRefreshReason.WindowLifecycle));
+        foreach (var reason in new[] { ScanRefreshReason.Focus, ScanRefreshReason.Foreground, ScanRefreshReason.Input,
+            ScanRefreshReason.Structure, ScanRefreshReason.Property, ScanRefreshReason.Invocation, ScanRefreshReason.Explicit })
+            True(!ScanPolicy.ShouldRefreshShell(reason));
+    }),
+    ("已存在的窗口反复显示和关闭只记录一次生命周期", () =>
+    {
+        var tracker = new WindowLifecycleTracker(); tracker.Seed(10);
+        True(!tracker.Open(10, true)); True(!tracker.Open(10, true));
+        True(tracker.Close(10)); True(!tracker.Close(10));
+    }),
+    ("Task View和系统菜单不计作应用启动关闭", () =>
+    {
+        var tracker = new WindowLifecycleTracker();
+        True(!tracker.Open(20, false)); True(!tracker.Close(20));
+        True(tracker.Open(30, true)); True(!tracker.Open(30, true)); True(tracker.Close(30));
+        True(!tracker.Open(0, true));
+    }),
+    ("App和活动界面缓存仅按前台上下文判断不再检查时间", () =>
+    {
+        True(ScanPolicy.IsUsable(ScanScope.Foreground, 99, 99, false));
+        True(ScanPolicy.IsUsable(ScanScope.Attention, 99, 99, false));
+        True(!ScanPolicy.IsUsable(ScanScope.Attention, 1, 99, false));
+    }),
+    ("应用窗口有焦点时即使桌面局部可见也不允许桌面吸附", () =>
+    {
+        True(!ScanPolicy.IsUsable(ScanScope.Desktop, 1, 1, false));
+        True(ScanPolicy.IsUsable(ScanScope.Taskbar, 1, 1, false));
+    }),
+    ("回到桌面恢复桌面图标吸附任务栏始终可用", () =>
+    {
+        True(ScanPolicy.IsUsable(ScanScope.Desktop, 1, 2, true));
+        True(ScanPolicy.IsUsable(ScanScope.Taskbar, 1, 2, true));
+        True(ScanPolicy.IsUsable(ScanScope.Taskbar, 1, 3, false));
+    }),
+    ("设置绑定直接更新引擎共用配置并通知数值标签", () =>
+    {
+        var settings = new Settings(); var model = new SettingsViewModel(settings); var properties = new List<string?>(); var changes = new List<string>();
+        model.PropertyChanged += (_, args) => properties.Add(args.PropertyName); model.SettingChanged += changes.Add;
+        model.SnapRadius = 250;
+        Near(250, settings.SnapRadius); True(properties.Contains("SnapRadius") && properties.Contains("SnapRadiusLabel")); Equal("SnapRadius", changes.Single());
+        model.SnapRadius = 250; Equal(1, changes.Count);
+    }),
+    ("设置开关和手柄选择兼容原配置", () =>
+    {
+        var settings = new Settings { PreferredController = "DualSense" }; var model = new SettingsViewModel(settings);
+        Equal(2, model.ControllerIndex); model.ControllerIndex = 1; Equal("Xbox", settings.PreferredController);
+        model.SnapEnabled = false; True(!settings.SnapEnabled); model.InvertScroll = true; True(settings.InvertScroll);
+        model.ControllerIndex = -1; Equal("Auto", settings.PreferredController);
+    }),
+    ("界面设置越界时使用有效值并通知界面", () =>
+    {
+        var settings = new Settings(); var model = new SettingsViewModel(settings); model.DeadZone = 1; Near(0.45, model.DeadZone);
+        model.LongPressMs = 100; Near(250, settings.LongPressMs); model.CursorSpeed = double.NaN; Near(1050, settings.CursorSpeed);
+    }),
+    ("控件标识的几何格式化不会递归", () => { Equal("(2, 3)", new Vec(2, 3).ToString()); Equal("(1, 2, 3, 4)", new Box(1, 2, 3, 4).ToString()); }),
+    ("正前方射线命中优先于侧下方更近的控件，且排除反方向控件", () =>
+    {
+        var behind = T("behind", 30, 0);
+        var straightLeft = T("straight-left", -75, 0); // Box [-85..-65, -10..10], ray hit at t=65
+        var bottomLeft = T("bottom-left", -45, 32); // Box [-55..-35, 22..42], Euclidean dist ~41 < 65
+        Equal("straight-left", SnapSelector.Find(default, new(-1, 0), [behind, bottomLeft, straightLeft], 80, 30)?.Name);
+    }),
+    ("窄走廊抗抖动命中优先于扇形边缘的斜向控件", () =>
+    {
+        // Slightly offset vertically by 4px (within 6px corridor), still beats a closer diagonal target.
+        var almostStraight = new Target("corridor", "corridor", new Box(-75, 4, 20, 12), 0); // Left-going edge (-55, 4), perp=4
+        var diagonal = new Target("diagonal", "diagonal", new Box(-50, 22, 20, 20), 0); // Edge (-30, 22), Euclidean ~37 < 55
+        Equal("corridor", SnapSelector.Find(default, new(-1, 0), [diagonal, almostStraight], 80, 40)?.Name);
+    }),
+    ("射线未命中时扇形回退按横向偏航加权评分，优先方向更正的目标", () =>
+    {
+        // Both miss the ray and 6px corridor; betterAligned has along=55, perp=10 -> score=80;
+        // coneEdge has along=35, perp=22 -> score=90 (closer Euclidean ~41.3 < 55.9, but penalized for lateral drift).
+        var betterAligned = new Target("aligned", "aligned", new Box(-75, 10, 20, 20), 0); // Edge (-55, 10)
+        var coneEdge = new Target("cone-edge", "cone-edge", new Box(-55, 22, 20, 20), 0); // Edge (-35, 22)
+        Equal("aligned", SnapSelector.Find(default, new(-1, 0), [coneEdge, betterAligned], 80, 40)?.Name);
+    }),
+    ("默认方向容差半角为 30 度", () => Equal(30.0, new Settings().ConeDegrees)),
+    ("方向锥排除侧面的控件", () => Equal(null, SnapSelector.Find(default, new(1, 0), [T("side", 20, 100)], 420, 40))),
+    ("半径外控件不吸附", () => Equal(null, SnapSelector.Find(default, new(1, 0), [T("far", 500, 0)], 420, 40))),
+    ("排除光标所在控件，支持重叠目标", () => Equal("next", SnapSelector.Find(default, new(1, 0), [T("current", 0, 0), T("next", 50, 0)], 420, 40)?.Name)),
+    ("支持负坐标屏幕", () => Equal("left", SnapSelector.Find(new(-500, -100), new(-1, 0), [T("left", -600, -100)], 420, 40)?.Name)),
+    ("零方向不会吸附", () => Equal(null, SnapSelector.Find(default, default, [T("next", 40, 0)], 420, 40))),
+    ("死区内完全静止", () => Equal(default(Vec), new Vec(0.1, -0.1).WithDeadZone(0.22))),
+    ("满幅对角线限幅", () => Near(1, new Vec(1, 1).WithDeadZone(0.22).Length)),
+    ("死区边缘连续", () => True(new Vec(0.221, 0).WithDeadZone(0.22).Length < 0.002)),
+    ("扳机短扣松开只触发一次左键", () =>
+    {
+        var g = new TriggerGesture(); Equal(null, g.Update(0.8, 0, 480)); Equal(false, g.Update(0, 100, 480)); Equal(null, g.Update(0, 200, 480));
+    }),
+    ("长扣达到阈值只触发一次右键且释放不触发左键", () =>
+    {
+        var g = new TriggerGesture(); g.Update(1, 0, 480); Equal(true, g.Update(1, 480, 480)); Equal(null, g.Update(1, 900, 480)); Equal(null, g.Update(0, 1000, 480));
+    }),
+    ("长扣释放发生在延迟帧仍然判为右键", () =>
+    {
+        var g = new TriggerGesture(); g.Update(1, 0, 480); Equal(true, g.Update(0, 700, 480)); Equal(null, g.Update(0, 800, 480));
+    }),
+    ("扳机迟滞防止阈值抖动", () =>
+    {
+        var g = new TriggerGesture(); g.Update(0.3, 0, 480); Equal(null, g.Update(0.2, 80, 480)); Equal(null, g.Update(0.13, 100, 480)); Equal(false, g.Update(0.1, 110, 480));
+    }),
+    ("重置取消待发点击", () => { var g = new TriggerGesture(); g.Update(1, 0, 480); g.Reset(); Equal(null, g.Update(0, 800, 480)); }),
+    ("USB DualSense 解析轴、扳机、肩键", () =>
+    {
+        var report = new byte[64]; report[0] = 1; report[1] = 255; report[2] = 0; report[3] = 128; report[4] = 128; report[5] = 255; report[6] = 64; report[9] = 3;
+        True(DualSenseReport.TryParse(report, out var state)); Equal(new Vec(1, -1), state.Left); Equal(default(Vec), state.Right); Near(1, state.LeftTrigger); Near(64 / 255.0, state.RightTrigger); True(state.LeftShoulder && state.RightShoulder);
+    }),
+    ("蓝牙增强报告偏移", () =>
+    {
+        var report = new byte[78]; report[0] = 0x31; report[2] = 128; report[3] = 128; report[4] = 0; report[5] = 255; report[7] = 255; report[10] = 2;
+        True(DualSenseReport.TryParse(report, out var state)); Equal(default(Vec), state.Left); Equal(new Vec(-1, 1), state.Right); Near(1, state.RightTrigger); True(state.RightShoulder && !state.LeftShoulder);
+    }),
+    ("蓝牙默认短报告与 USB 使用不同布局", () =>
+    {
+        byte[] report = [1, 128, 128, 128, 128, 8, 1, 0, 255, 0];
+        True(DualSenseReport.TryParse(report, out var state)); Near(1, state.LeftTrigger); Near(0, state.RightTrigger); True(state.LeftShoulder && !state.RightShoulder);
+    }),
+    ("填充后的蓝牙短报告", () =>
+    {
+        var report = new byte[78]; report[0] = 1; report[6] = 2; report[9] = 255;
+        True(DualSenseReport.TryParse(report, out var state)); Near(1, state.RightTrigger); True(state.RightShoulder);
+    }),
+    ("损坏或未知 HID 报告不解析", () => { True(!DualSenseReport.TryParse([1, 2], out _)); True(!DualSenseReport.TryParse(new byte[64], out _)); var p = new byte[10]; p[0] = 0x31; True(!DualSenseReport.TryParse(p, out _)); }),
+    ("启动或重连时持有扳机不点击", () =>
+    {
+        var d = new FakeDesktop(); var e = new InputEngine(d, new()); e.Tick(State(lt: 1), [], 0, 0.016); e.Tick(State(lt: 1), [], 900, 0.016); e.Tick(default, [], 1000, 0.016); Equal(0, d.Clicks.Count);
+        e.Tick(State(lt: 1), [], 1100, 0.016); e.Tick(default, [], 1200, 0.016); Equal(false, d.Clicks.Single());
+    }),
+    ("暂停重置丢弃未完成手势", () =>
+    {
+        var (d, e) = Engine(); e.Tick(State(lt: 1), [], 10, 0.016); e.Reset(); e.Tick(default, [], 1000, 0.016); Equal(0, d.Clicks.Count);
+    }),
+    ("左摇杆先吸附并在重复间隔内停住", () =>
+    {
+        var (d, e) = Engine(); Target[] targets = [T("first", 80, 0), T("second", 160, 0)];
+        e.Tick(State(lx: 1), targets, 10, 0.016); Near(80, d.Cursor.X);
+        e.Tick(State(lx: 1), targets, 100, 0.016); Near(80, d.Cursor.X);
+        e.Tick(State(lx: 1), targets, 400, 0.016); Near(160, d.Cursor.X);
+    }),
+    ("吸附后无下一控件也不会立即漂移", () =>
+    {
+        var (d, e) = Engine(); e.Tick(State(lx: 1), [T("only", 80, 0)], 10, 0.016);
+        e.Tick(State(lx: 1), [T("only", 80, 0)], 20, 0.016); Near(80, d.Cursor.X);
+    }),
+    ("松开再推可以立即导航", () =>
+    {
+        var (d, e) = Engine(); Target[] targets = [T("first", 80, 0), T("second", 160, 0)];
+        e.Tick(State(lx: 1), targets, 10, 0.016); e.Tick(default, targets, 30, 0.016); e.Tick(State(lx: 1), targets, 40, 0.016); Near(160, d.Cursor.X);
+    }),
+    ("无控件时自由移动且对卡顿限速", () =>
+    {
+        var (d, e) = Engine(); e.Tick(State(lx: 1), [], 100, 10); True(d.Cursor.X > 0 && d.Cursor.X <= 53);
+    }),
+    ("关闭吸附后仍可以自由移动", () =>
+    {
+        var (d, e) = Engine(new Settings { SnapEnabled = false }); e.Tick(State(lx: 1), [T("far", 200, 0)], 10, 0.016); True(d.Cursor.X > 0 && d.Cursor.X < 30);
+    }),
+    ("右摇杆纵向优先锁轴", () => { var (d, e) = Engine(); e.Tick(State(rx: 0.3, ry: 1), [], 10, 0.016); True(d.Vertical < 0); Equal(0, d.Horizontal); }),
+    ("右摇杆横向滚动", () => { var (d, e) = Engine(); e.Tick(State(rx: 1), [], 10, 0.016); True(d.Horizontal > 0); Equal(0, d.Vertical); }),
+    ("反转滚动", () => { var (d, e) = Engine(new Settings { InvertScroll = true }); e.Tick(State(ry: 1), [], 10, 0.016); True(d.Vertical > 0); }),
+    ("左右扳机都支持点击", () =>
+    {
+        var (d, e) = Engine(); e.Tick(State(rt: 1), [], 10, 0.016); e.Tick(default, [], 100, 0.016); e.Tick(State(lt: 1), [], 200, 0.016); e.Tick(State(lt: 1), [], 700, 0.016); Equal(2, d.Clicks.Count); Equal(false, d.Clicks[0]); Equal(true, d.Clicks[1]);
+    }),
+    ("肩键按住不重复且同时按下不双触发", () =>
+    {
+        var (d, e) = Engine(); e.Tick(State(lb: true), [], 10, 0.016); e.Tick(State(lb: true, rb: true), [], 100, 0.016); Equal(1, d.TaskViews); e.Tick(default, [], 200, 0.016); e.Tick(State(rb: true), [], 300, 0.016); Equal(2, d.TaskViews);
+    }),
+    ("未知类型且名称缺失使用 Undefined", () => { Equal("Undefined", NodeRetryPolicy.Label(null, null)); Equal("Undefined", NodeRetryPolicy.Label(" ", "")); }),
+    ("控件名称优先且已知类型仍有回退", () => { Equal("确认", NodeRetryPolicy.Label("确认", null)); Equal("Button", NodeRetryPolicy.Label(null, "ControlType.Button")); }),
+    ("未知类型没有模式也先作为可交互候选", () => { True(NodeRetryPolicy.IsActionable(true, false, false, false, false, false, false)); True(!NodeRetryPolicy.IsActionable(false, true, false, true, true, true, true)); }),
+    ("分段遍历提供当前读取与边的稳定路径", () =>
+    {
+        var root = new TestNode(0); root.Add(new(1)); root.Add(new(2));
+        var walk = new IncrementalTreeWalk<TestNode>(root);
+        Equal("r|Read", walk.PendingOperation.Key); walk.Step(_ => { }, node => node.Children.FirstOrDefault(), NextNode);
+        Equal("r|FirstChild", walk.PendingOperation.Key); walk.Step(_ => { }, node => node.Children.FirstOrDefault(), NextNode);
+        Equal("r/0|Read", walk.PendingOperation.Key);
+    }),
+    ("大控件按最近边缘距离吸附而非中心距离", () =>
+    {
+        var wide = new Target("wide", "wide", new Box(60, -20, 400, 40), 0); // Center at x=260, left edge at x=60
+        Equal("wide", SnapSelector.Find(default, new(1, 0), [wide], 80, 40)?.Name);
+        Equal(null, SnapSelector.Find(default, new(1, 0), [wide], 50, 40));
+    }),
+    ("远距控件不直接吸走，自由移动靠近至边缘阈值内才磁吸捕获", () =>
+    {
+        var (d, e) = Engine(new Settings { SnapRadius = 60, CursorSpeed = 1000 });
+        Target[] targets = [T("far", 160, 0)]; // Left edge at x=150
+        e.Tick(State(lx: 1), targets, 10, 0.05); // Moves +50 -> x=50 (edge dist 100 > 60)
+        Near(50, d.Cursor.X); Equal("自由移动", e.LastAction);
+        e.Tick(State(lx: 1), targets, 60, 0.05); // Moves +50 -> x=100 (edge dist 50 <= 60 next tick)
+        Near(100, d.Cursor.X); Equal("自由移动", e.LastAction);
+        e.Tick(State(lx: 1), targets, 110, 0.05); // Now within 60px of edge -> captures!
+        Near(160, d.Cursor.X); Equal("吸附 · far", e.LastAction);
+    }),
+    ("磁吸后继续推摇杆可顺畅滑出且不会粘连吸回原控件", () =>
+    {
+        var (d, e) = Engine(new Settings { SnapRadius = 80, RepeatMs = 150, CursorSpeed = 1000 });
+        Target[] targets = [new("box", "box", new Box(50, -10, 40, 20), 0)]; // Center (70, 0), right edge 90
+        e.Tick(State(lx: 1), targets, 10, 0.016); Near(70, d.Cursor.X); // Captured
+        e.Tick(State(lx: 1), targets, 100, 0.016); Near(70, d.Cursor.X); // In detent hold
+        e.Tick(State(lx: 1), targets, 400, 0.05); True(d.Cursor.X > 90); Equal("自由移动", e.LastAction); // Escaped
+        // Curving back toward the dismissed control while still within SnapRadius must not sticky re-capture it.
+        var escapedX = d.Cursor.X;
+        e.Tick(State(lx: -1), targets, 450, 0.016);
+        True(d.Cursor.X < escapedX && Math.Abs(d.Cursor.X - 70) > 5); Equal("自由移动", e.LastAction);
+    }),
+    ("DPI 缩放按比例换算物理磁吸触发距离", () =>
+    {
+        var (d, e) = Engine(new Settings { SnapRadius = 50 });
+        Target[] targets = [T("btn", 100, 0)]; // Left edge at x=90
+        e.Tick(State(lx: 1), targets, 10, 0.016, dpiScale: 1.0); True(d.Cursor.X < 50); // 90 > 50 -> free move
+        var (d2, e2) = Engine(new Settings { SnapRadius = 50 });
+        e2.Tick(State(lx: 1), targets, 10, 0.016, dpiScale: 2.0); Near(100, d2.Cursor.X); // 90 <= 100 -> captured
+    }),
+    ("嵌套控件共边或内边距容差内优先选中内层小控件，且与顺序无关", () =>
+    {
+        var row = new Target("row", "row", new Box(100, 100, 400, 50), 0);
+        var check = new Target("check", "check", new Box(104, 115, 20, 20), 0);
+        Equal("check", SnapSelector.Find(new(60, 125), new(1, 0), [row, check], 80, 40)?.Name);
+        Equal("check", SnapSelector.Find(new(60, 125), new(1, 0), [check, row], 80, 40)?.Name);
+        // Approaching middle of the row far from the checkbox still selects the row itself.
+        Equal("row", SnapSelector.Find(new(300, 70), new(0, 1), [row, check], 80, 40)?.Name);
+        // Exact shared left edge (SplitButton + inner Button) breaks tie in favor of inner button.
+        var split = new Target("split", "split", new Box(100, 100, 100, 32), 0);
+        var main = new Target("main", "main", new Box(100, 100, 70, 32), 0);
+        Equal("main", SnapSelector.Find(new(60, 116), new(1, 0), [split, main], 80, 40)?.Name);
+    }),
+    ("大控件安全落点贴近进入边内缩，不跨半屏跳正中心", () =>
+    {
+        var wide = new Target("wide", "wide", new Box(60, -20, 400, 40), 0);
+        var landing = SnapSelector.LandingPoint(default, wide, [wide], 1.0);
+        True(wide.Bounds.Contains(landing));
+        Near(80, landing.X); Near(0, landing.Y);
+        var (d, e) = Engine(new Settings { SnapRadius = 80 });
+        e.Tick(State(lx: 1), [wide], 10, 0.016);
+        Near(80, d.Cursor.X); Near(0, d.Cursor.Y);
+    }),
+    ("父控件中心被内层子控件覆盖时安全落点自动避开子控件", () =>
+    {
+        var card = new Target("card", "card", new Box(100, 100, 120, 60), 0); // Center (160, 130)
+        var centerBtn = new Target("btn", "btn", new Box(145, 115, 30, 30), 0); // Covers (160, 130)
+        var landing = SnapSelector.LandingPoint(new(160, 70), card, [card, centerBtn], 1.0);
+        True(card.Bounds.Contains(landing) && !centerBtn.Bounds.Contains(landing));
+    }),
+    ("分段遍历提供从根到当前节点的有序祖先链", () =>
+    {
+        var root = new TestNode(0); var child = new TestNode(1); var leaf = new TestNode(2);
+        root.Add(child); child.Add(leaf);
+        var walk = new IncrementalTreeWalk<TestNode>(root);
+        int[]? leafPath = null;
+        while (walk.Step(node => { if (node.Id == 2) leafPath = walk.ActivePath.Select(n => n.Id).ToArray(); },
+            node => node.Children.FirstOrDefault(), NextNode)) { }
+        True(leafPath is not null && leafPath.SequenceEqual([0, 1, 2]));
+    }),
+    ("无效配置归一化", () =>
+    {
+        var s = new Settings { DeadZone = 1, SnapRadius = -1, CursorSpeed = double.NaN, PreferredController = "bad" }; s.Clamp(); Near(0.45, s.DeadZone); Near(20, s.SnapRadius); Near(1050, s.CursorSpeed); Equal("Auto", s.PreferredController);
+    })
+};
+
+var failed = 0;
+foreach (var (name, run) in tests)
+{
+    try { run(); Console.WriteLine("PASS " + name); }
+    catch (Exception ex) { failed++; Console.WriteLine("FAIL " + name + " · " + ex.Message); }
+}
+Console.WriteLine($"{tests.Length - failed}/{tests.Length} tests passed.");
+return failed == 0 ? 0 : 1;
+
+static Target T(string name, double x, double y) => new(name, name, new Box(x - 10, y - 10, 20, 20), 0);
+static TestNode? NextNode(TestNode node)
+{
+    if (node.Parent is null) return null;
+    var index = node.Parent.Children.IndexOf(node) + 1;
+    return index < node.Parent.Children.Count ? node.Parent.Children[index] : null;
+}
+static ControllerState State(double lx = 0, double ly = 0, double rx = 0, double ry = 0, double lt = 0, double rt = 0, bool lb = false, bool rb = false) => new(new(lx, ly), new(rx, ry), lt, rt, lb, rb);
+static (FakeDesktop, InputEngine) Engine(Settings? settings = null)
+{
+    var d = new FakeDesktop(); var e = new InputEngine(d, settings ?? new()); e.Tick(default, [], 0, 0.016); return (d, e);
+}
+static void Equal(object? expected, object? actual) { if (!Equals(expected, actual)) throw new Exception($"Expected {expected ?? "null"}, got {actual ?? "null"}"); }
+static void Near(double expected, double actual) { if (Math.Abs(expected - actual) > 0.00001) throw new Exception($"Expected {expected}, got {actual}"); }
+static void True(bool value) { if (!value) throw new Exception("Condition is false"); }
+
+sealed class FakeDesktop : IDesktopInput
+{
+    public Vec Cursor { get; private set; }
+    public List<bool> Clicks { get; } = [];
+    public int Vertical, Horizontal, TaskViews;
+    public void Move(Vec position) => Cursor = position;
+    public void Click(bool right) => Clicks.Add(right);
+    public void Scroll(int vertical, int horizontal) { Vertical += vertical; Horizontal += horizontal; }
+    public void TaskView() => TaskViews++;
+}
+
+sealed class TestNode(int id)
+{
+    public int Id { get; } = id;
+    public TestNode? Parent;
+    public List<TestNode> Children { get; } = [];
+    public void Add(TestNode child) { child.Parent = this; Children.Add(child); }
+}

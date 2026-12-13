@@ -1,0 +1,22 @@
+<Project>
+  <PropertyGroup>
+    <UiaHostOutput>$(MSBuildThisFileDirectory)src\MagicJoystick.UiaHost\bin\$(Configuration)\net10.0-windows10.0.26100.0\win-x64\</UiaHostOutput>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(MSBuildThisFileDirectory)src\MagicJoystick.UiaHost\MagicJoystick.UiaHost.csproj" ReferenceOutputAssembly="false" Private="false" />
+  </ItemGroup>
+  <Target Name="CopyUiaHost" AfterTargets="Build">
+    <ItemGroup><_UiaHostFiles Include="$(UiaHostOutput)MagicJoystick.UiaHost.*" Exclude="$(UiaHostOutput)*.pdb" /></ItemGroup>
+    <Copy SourceFiles="@(_UiaHostFiles)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="PublishUiaHost" AfterTargets="ComputeFilesToPublish">
+    <Error Condition="!Exists('$(UiaHostOutput)MagicJoystick.UiaHost.exe')" Text="Build the UIA host before publishing." />
+    <ItemGroup>
+      <_UiaHostPublish Include="$(UiaHostOutput)MagicJoystick.UiaHost.*" Exclude="$(UiaHostOutput)*.pdb" />
+      <ResolvedFileToPublish Include="@(_UiaHostPublish)">
+        <RelativePath>%(Filename)%(Extension)</RelativePath>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+</Project>

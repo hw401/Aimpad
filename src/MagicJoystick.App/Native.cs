@@ -1,0 +1,65 @@
+using System;
+using System.Runtime.InteropServices;
+using MagicJoystick.Scanning;
+
+namespace MagicJoystick.App;
+
+internal static class Native
+{
+    internal const int WmSize = 0x0005;
+    internal const int WmGetMinMaxInfo = 0x0024;
+    internal const int WmInputDeviceChange = 0x00FE;
+    internal const int WmInput = 0x00FF;
+    internal const int WmHotkey = 0x0312;
+    internal const uint ModNoRepeat = 0x4000;
+    internal const uint VkF8 = 0x77;
+
+    [StructLayout(LayoutKind.Sequential)] internal struct MinMaxInfo
+    { public NativeWindows.Point Reserved, MaxSize, MaxPosition, MinTrackSize, MaxTrackSize; }
+    [StructLayout(LayoutKind.Sequential)] internal struct RawDevice { public ushort Page, Usage; public uint Flags; public nint Target; }
+    [StructLayout(LayoutKind.Sequential)] internal struct RawHeader { public uint Type, Size; public nint Device, WParam; }
+    [StructLayout(LayoutKind.Sequential)] internal struct XGamepad
+    {
+        public ushort Buttons;
+        public byte LeftTrigger, RightTrigger;
+        public short LeftX, LeftY, RightX, RightY;
+    }
+    [StructLayout(LayoutKind.Sequential)] internal struct XState { public uint Packet; public XGamepad Pad; }
+    [StructLayout(LayoutKind.Sequential)] internal struct MouseInput
+    { public int X, Y; public uint MouseData, Flags, Time; public nuint Extra; }
+    [StructLayout(LayoutKind.Sequential)] internal struct KeyInput
+    { public ushort Key, Scan; public uint Flags, Time; public nuint Extra; }
+    [StructLayout(LayoutKind.Explicit)] internal struct InputUnion
+    { [FieldOffset(0)] public MouseInput Mouse; [FieldOffset(0)] public KeyInput Key; }
+    [StructLayout(LayoutKind.Sequential)] internal struct Input { public uint Type; public InputUnion Data; }
+
+    [DllImport("xinput1_4.dll")] internal static extern uint XInputGetState(uint index, out XState state);
+    [DllImport("user32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GetCursorPos(out NativeWindows.Point point);
+    [DllImport("user32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] internal static extern uint GetDpiForWindow(nint window);
+    [DllImport("user32.dll")] private static extern nint MonitorFromPoint(NativeWindows.Point point, uint flags);
+    [DllImport("shcore.dll")] private static extern int GetDpiForMonitor(nint monitor, int dpiType, out uint dpiX, out uint dpiY);
+
+    internal static double DpiScaleAt(MagicJoystick.Core.Vec point)
+    {
+        var monitor = MonitorFromPoint(new NativeWindows.Point { X = (int)Math.Round(point.X), Y = (int)Math.Round(point.Y) }, 2);
+        if (monitor != 0 && GetDpiForMonitor(monitor, 0, out var dpiX, out _) == 0 && dpiX >= 96)
+            return dpiX / 96.0;
+        return 1.0;
+    }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] internal static extern int MessageBox(nint window, string text, string caption, uint type);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] internal static extern nint SendMessage(nint window, int message, nint wParam, nint lParam);
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] internal static extern bool SetForegroundWindow(nint window);
+    [DllImport("user32.dll")] internal static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll", SetLastError = true)] internal static extern uint SendInput(uint count, Input[] input, int size);
+    [DllImport("user32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool RegisterRawInputDevices(RawDevice[] devices, uint count, uint size);
+    [DllImport("user32.dll", SetLastError = true)] internal static extern uint GetRawInputData(nint raw, uint command, nint data, ref uint size, uint headerSize);
+    [DllImport("user32.dll", EntryPoint = "GetRawInputDeviceInfoW", SetLastError = true)]
+    internal static extern uint GetRawInputDeviceInfo(nint device, uint command, nint data, ref uint size);
+    [DllImport("user32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool RegisterHotKey(nint window, int id, uint modifiers, uint key);
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] internal static extern bool UnregisterHotKey(nint window, int id);
+}

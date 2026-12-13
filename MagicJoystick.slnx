@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/MagicJoystick.Core/MagicJoystick.Core.csproj" />
+    <Project Path="src/MagicJoystick.Scanning/MagicJoystick.Scanning.csproj" />
+    <Project Path="src/MagicJoystick.UiaHost/MagicJoystick.UiaHost.csproj" />
+    <Project Path="src/MagicJoystick.App/MagicJoystick.App.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/MagicJoystick.Tests/MagicJoystick.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/MagicJoystick.Diagnostics/MagicJoystick.Diagnostics.csproj" />
+  </Folder>
+</Solution>
