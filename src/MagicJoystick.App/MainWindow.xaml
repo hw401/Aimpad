@@ -4,121 +4,188 @@
     Title="MagicJoystick · 手柄桌面导航">
     <Grid x:Name="Root">
         <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-        <Grid x:Name="TitleBarArea" Background="Transparent" Padding="20,0,140,0">
+        <Grid x:Name="TitleBarArea" Background="Transparent" Padding="12,0,140,0">
             <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                <FontIcon Glyph="&#xE7FC;" FontSize="18" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
-                <TextBlock Text="MagicJoystick" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center"/>
+                <Image Source="Assets/AppIcon.png" Width="24" Height="24"/>
+                <TextBlock Text="MagicJoystick" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center"/>
+                <TextBlock x:Name="VersionBadge" Text="" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
             </StackPanel>
         </Grid>
-        <NavigationView x:Name="Navigation" Grid.Row="1" PaneDisplayMode="Left" OpenPaneLength="208"
-            IsBackButtonVisible="Collapsed" IsSettingsVisible="False" IsPaneToggleButtonVisible="True"
+        <NavigationView x:Name="Navigation" Grid.Row="1" PaneDisplayMode="Left" OpenPaneLength="196"
+            IsBackButtonVisible="Collapsed" IsSettingsVisible="False" IsPaneToggleButtonVisible="True" AlwaysShowHeader="False"
             SelectionChanged="NavigationChanged">
             <NavigationView.MenuItems>
                 <NavigationViewItem x:Name="OverviewItem" Content="概览" Tag="Overview" Icon="Home"/>
-                <NavigationViewItem x:Name="SettingsItem" Content="导航设置" Tag="Settings" Icon="Setting"/>
-                <NavigationViewItem x:Name="HelpItem" Content="手柄与帮助" Tag="Help" Icon="Help"/>
+                <NavigationViewItem x:Name="SettingsItem" Content="导航设置" Tag="Settings">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE9E9;"/></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="BindingsItem" Content="键位设置" Tag="Bindings">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE7FC;"/></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="WhitelistItem" Content="应用白名单" Tag="Whitelist" Icon="Filter"/>
             </NavigationView.MenuItems>
-            <NavigationView.PaneFooter>
-                <StackPanel Margin="16,12" Spacing="8">
-                    <Button Content="最小化到托盘" Click="TrayClick" HorizontalAlignment="Stretch"/>
-                    <TextBlock Text="F8 暂停 / 恢复" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                </StackPanel>
-            </NavigationView.PaneFooter>
-            <NavigationView.Header>
-                <Grid Margin="0,0,0,8" ColumnSpacing="20">
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                    <TextBlock x:Name="PageTitle" Text="桌面导航" Style="{StaticResource TitleTextBlockStyle}" VerticalAlignment="Center"/>
-                    <Button x:Name="ToggleButton" Grid.Column="1" Content="暂停导航" Click="ToggleClick" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Center">
-                        <Button.KeyboardAccelerators><KeyboardAccelerator Key="F8" Invoked="LocalPauseInvoked"/></Button.KeyboardAccelerators>
-                    </Button>
-                </Grid>
-            </NavigationView.Header>
-            <Grid Margin="28,0,28,24">
-                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                <InfoBar x:Name="WarningBar" IsOpen="False" IsClosable="False" Severity="Warning" Margin="0,0,0,16"/>
-                <ScrollViewer x:Name="PageScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <NavigationView.FooterMenuItems>
+                <NavigationViewItem x:Name="AppSettingsItem" Content="应用设置" Tag="AppSettings" Icon="Setting"/>
+            </NavigationView.FooterMenuItems>
+            <Grid Margin="28,24,28,24">
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                <TextBlock x:Name="PageTitle" Text="概览" Margin="0,0,0,20" Style="{StaticResource TitleTextBlockStyle}" VerticalAlignment="Center"/>
+                <InfoBar x:Name="WarningBar" Grid.Row="1" Visibility="Collapsed" IsOpen="False" IsClosable="False" Severity="Warning" Margin="0,0,0,16"/>
+                <ScrollViewer x:Name="PageScroll" Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <Grid>
-                        <StackPanel x:Name="OverviewPanel" Spacing="20">
-                            <TextBlock Text="把桌面交给你的手柄。" Style="{StaticResource SecondaryTextStyle}"/>
+                        <StackPanel x:Name="OverviewPanel" Spacing="16">
                             <Border Style="{StaticResource CardStyle}">
-                                <StackPanel Spacing="14">
+                                <StackPanel Spacing="12">
                                     <Grid ColumnSpacing="16">
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                        <TextBlock x:Name="RunStatus" Text="● 导航已启用" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Style="{StaticResource BodyStrongTextBlockStyle}"/>
-                                        <TextBlock x:Name="ControllerStatus" Grid.Column="1" Text="等待连接手柄" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                        <TextBlock x:Name="SnapStatus" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                                        <TextBlock x:Name="ControllerStatus" Grid.Column="1" VerticalAlignment="Center" Text="等待连接手柄" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                                     </Grid>
-                                    <TextBlock x:Name="ActionStatus" Text="连接手柄，开始桌面导航" Style="{StaticResource SubtitleTextBlockStyle}" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="ActionStatus" Text="等待连接 Xbox / DualSense 手柄" Style="{StaticResource SubtitleTextBlockStyle}" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="ScanStatus" Text="正在获取窗口控件…" Style="{StaticResource SecondaryTextStyle}"/>
+                                    <TextBlock x:Name="FilterStatus" Visibility="Collapsed" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SystemFillColorCautionBrush}"/>
                                 </StackPanel>
                             </Border>
-                            <TextBlock Text="操作方式" Style="{StaticResource SubtitleTextBlockStyle}"/>
-                            <Grid ColumnSpacing="12" RowSpacing="12">
-                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
-                                <Grid.RowDefinitions><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
-                                <Border Style="{StaticResource CardStyle}">
-                                    <StackPanel Spacing="10">
-                                        <FontIcon Glyph="&#xE8B0;" HorizontalAlignment="Left" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
-                                        <TextBlock Text="左摇杆 · 方向导航" Style="{StaticResource BodyStrongTextBlockStyle}"/>
-                                        <TextBlock Text="自由移动光标，靠近前方控件边缘进入磁吸范围时自动吸附。" Style="{StaticResource SecondaryTextStyle}"/>
+                            <Border Style="{StaticResource CardStyle}">
+                                <StackPanel Spacing="14">
+                                    <TextBlock Text="快捷指南" Style="{StaticResource SubtitleTextBlockStyle}"/>
+                                    <Grid ColumnSpacing="24" RowSpacing="12">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                                        </Grid.RowDefinitions>
+                                        <StackPanel Spacing="2">
+                                            <TextBlock Text="左摇杆" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                                            <TextBlock Text="自由移动，靠近控件边缘自动磁吸" Style="{StaticResource SecondaryTextStyle}"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Spacing="2">
+                                            <TextBlock Text="右摇杆" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                                            <TextBlock Text="页面上下 / 左右滚动" Style="{StaticResource SecondaryTextStyle}"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Row="1" Spacing="2">
+                                            <TextBlock x:Name="GuideConfirmKey" Text="✕ / A" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                                            <TextBlock Text="确定（鼠标左键单击）" Style="{StaticResource SecondaryTextStyle}"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Row="1" Grid.Column="1" Spacing="2">
+                                            <TextBlock x:Name="GuideRightClickKey" Text="○ / B" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                                            <TextBlock Text="鼠标右键单击" Style="{StaticResource SecondaryTextStyle}"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Row="2" Spacing="2">
+                                            <TextBlock x:Name="GuideTriggerKey" Text="LT / RT · L2 / R2" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                                            <TextBlock Text="短按左键 · 长按右键 · 按住拨左摇杆拖动" Style="{StaticResource SecondaryTextStyle}"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Row="2" Grid.Column="1" Spacing="2">
+                                            <TextBlock x:Name="GuideTaskViewKey" Text="LB / RB · L1 / R1" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                                            <TextBlock Text="打开 / 关闭任务视图" Style="{StaticResource SecondaryTextStyle}"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Row="3" Spacing="2">
+                                            <TextBlock x:Name="GuideSnapKey" Text="△ / Y" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                                            <TextBlock Text="开启或关闭控件吸附" Style="{StaticResource SecondaryTextStyle}"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Row="3" Grid.Column="1" Spacing="2">
+                                            <TextBlock x:Name="GuideShowWindowKey" Text="Menu / Options" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                                            <TextBlock Text="打开 MagicJoystick 控制台" Style="{StaticResource SecondaryTextStyle}"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Row="4" Spacing="2">
+                                            <TextBlock Text="十字键" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                                            <TextBlock Text="优先沿同一行或列吸附，长按连续导航" Style="{StaticResource SecondaryTextStyle}"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Row="4" Grid.Column="1" Spacing="2">
+                                            <TextBlock Text="托盘图标" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                                            <TextBlock Text="右键切换控件吸附，双击打开控制台" Style="{StaticResource SecondaryTextStyle}"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+
+                        <StackPanel x:Name="AppSettingsPanel" Visibility="Collapsed" Spacing="16">
+                            <Border Style="{StaticResource CardStyle}">
+                                <Grid ColumnSpacing="24">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="4">
+                                        <TextBlock Text="开机自启动" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                                        <TextBlock Text="登录 Windows 后在系统托盘中启动 MagicJoystick。" Style="{StaticResource SecondaryTextStyle}"/>
                                     </StackPanel>
-                                </Border>
-                                <Border Grid.Column="1" Style="{StaticResource CardStyle}">
-                                    <StackPanel Spacing="10">
-                                        <FontIcon Glyph="&#xE8CB;" HorizontalAlignment="Left" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
-                                        <TextBlock Text="右摇杆 · 页面滚动" Style="{StaticResource BodyStrongTextBlockStyle}"/>
-                                        <TextBlock Text="上下或左右滚动，按主要偏转方向锁定滚动轴。" Style="{StaticResource SecondaryTextStyle}"/>
+                                    <ToggleSwitch x:Name="StartupSwitch" Grid.Column="1" Style="{StaticResource RowSwitchStyle}" AutomationProperties.Name="开机自启动"/>
+                                </Grid>
+                            </Border>
+                            <Border Style="{StaticResource CardStyle}">
+                                <Grid ColumnSpacing="24">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="4">
+                                        <TextBlock Text="退出时最小化到托盘" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                                        <TextBlock Text="关闭窗口后继续使用手柄。要完全退出，请右键单击托盘图标并选择“退出”。" Style="{StaticResource SecondaryTextStyle}"/>
                                     </StackPanel>
-                                </Border>
-                                <Border Grid.Row="1" Style="{StaticResource CardStyle}">
-                                    <StackPanel Spacing="10">
-                                        <FontIcon Glyph="&#xE962;" HorizontalAlignment="Left" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
-                                        <TextBlock Text="扳机 · 鼠标点击" Style="{StaticResource BodyStrongTextBlockStyle}"/>
-                                        <TextBlock Text="任一扳机短扣后松开执行左键，持续扣住执行一次右键。" Style="{StaticResource SecondaryTextStyle}"/>
-                                    </StackPanel>
-                                </Border>
-                                <Border Grid.Row="1" Grid.Column="1" Style="{StaticResource CardStyle}">
-                                    <StackPanel Spacing="10">
-                                        <FontIcon Glyph="&#xE7C4;" HorizontalAlignment="Left" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
-                                        <TextBlock Text="肩键 · 任务视图" Style="{StaticResource BodyStrongTextBlockStyle}"/>
-                                        <TextBlock Text="任一肩键打开或关闭 Windows 任务视图，按住不会重复。" Style="{StaticResource SecondaryTextStyle}"/>
-                                    </StackPanel>
-                                </Border>
-                            </Grid>
-                            <InfoBar IsOpen="True" IsClosable="False" Severity="Informational" Title="连接后先回中" Message="松开摇杆、扳机和肩键后开始导航。F8 随时暂停或恢复。"/>
+                                    <ToggleSwitch x:Name="MinimizeSwitch" Grid.Column="1" Style="{StaticResource RowSwitchStyle}" IsOn="{Binding MinimizeOnClose, Mode=TwoWay}" AutomationProperties.Name="退出时最小化到托盘"/>
+                                </Grid>
+                            </Border>
                         </StackPanel>
 
                         <StackPanel x:Name="SettingsPanel" Visibility="Collapsed" Spacing="16">
                             <Grid ColumnSpacing="12">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                <TextBlock Text="调整到适合你的手感。" Style="{StaticResource SecondaryTextStyle}"/>
-                                <TextBlock x:Name="SaveStatus" Grid.Column="1" Text="修改后自动保存" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                <TextBlock Text="修改即时生效并自动保存" Style="{StaticResource SecondaryTextStyle}"/>
+                                <TextBlock x:Name="SaveStatus" Grid.Column="1" VerticalAlignment="Center" Text="已保存" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                             </Grid>
                             <Border Style="{StaticResource CardStyle}">
-                                <ToggleSwitch x:Name="SnapSwitch" Header="控件吸附" OnContent="已启用" OffContent="已关闭 · 仅自由移动" IsOn="{Binding SnapEnabled, Mode=TwoWay}" AutomationProperties.Name="启用控件吸附"/>
+                                <Grid ColumnSpacing="16" RowSpacing="16">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+                                    <TextBlock Text="优先手柄" VerticalAlignment="Center"/>
+                                    <ComboBox x:Name="ControllerChoice" Grid.Column="1" Width="210" SelectedIndex="{Binding ControllerIndex, Mode=TwoWay}" AutomationProperties.Name="优先手柄">
+                                        <ComboBoxItem Content="自动（优先 DualSense）"/>
+                                        <ComboBoxItem Content="仅 Xbox / XInput"/>
+                                        <ComboBoxItem Content="仅 DualSense"/>
+                                    </ComboBox>
+                                    <TextBlock Grid.Row="1" Text="控件吸附" VerticalAlignment="Center"/>
+                                    <ToggleSwitch x:Name="SnapSwitch" Grid.Row="1" Grid.Column="1" Style="{StaticResource RowSwitchStyle}" IsOn="{Binding SnapEnabled, Mode=TwoWay}" AutomationProperties.Name="启用控件吸附"/>
+                                    <StackPanel Grid.Row="2" Grid.ColumnSpan="2" Margin="0,0,60,0" Spacing="2">
+                                        <TextBlock Text="惯性光标"/>
+                                        <TextBlock Text="左摇杆平滑加速，松开后光标短暂滑行。" Style="{StaticResource SecondaryTextStyle}"/>
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="CursorInertiaSwitch" Grid.Row="2" Grid.Column="1" Style="{StaticResource RowSwitchStyle}" IsOn="{Binding CursorInertia, Mode=TwoWay}" AutomationProperties.Name="惯性光标"/>
+                                    <StackPanel Grid.Row="3" Grid.ColumnSpan="2" Margin="0,0,60,0" Spacing="2">
+                                        <TextBlock Text="惯性滚动"/>
+                                        <TextBlock Text="右摇杆平滑加速，松开后页面逐渐停止滚动。" Style="{StaticResource SecondaryTextStyle}"/>
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="ScrollInertiaSwitch" Grid.Row="3" Grid.Column="1" Style="{StaticResource RowSwitchStyle}" IsOn="{Binding ScrollInertia, Mode=TwoWay}" AutomationProperties.Name="惯性滚动"/>
+                                </Grid>
                             </Border>
                             <Border Style="{StaticResource CardStyle}">
-                                <StackPanel Spacing="20">
-                                    <TextBlock Text="方向与移动" Style="{StaticResource SubtitleTextBlockStyle}"/>
+                                <StackPanel Spacing="18">
+                                    <TextBlock Text="移动与磁吸" Style="{StaticResource SubtitleTextBlockStyle}"/>
                                     <Grid ColumnSpacing="16">
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                                        <TextBlock Text="摇杆死区"/>
-                                        <TextBlock Grid.Column="1" Text="{Binding DeadZoneLabel}" Style="{StaticResource ValueTextStyle}"/>
-                                        <Slider x:Name="DeadZoneSlider" Grid.Row="1" Grid.ColumnSpan="2" Minimum="0.08" Maximum="0.45" StepFrequency="0.01" Value="{Binding DeadZone, Mode=TwoWay}" AutomationProperties.Name="摇杆死区"/>
-                                    </Grid>
-                                    <Grid ColumnSpacing="16">
-                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                                        <TextBlock Text="磁吸触发距离"/>
+                                        <TextBlock Text="左摇杆磁吸触发距离"/>
                                         <TextBlock Grid.Column="1" Text="{Binding SnapRadiusLabel}" Style="{StaticResource ValueTextStyle}"/>
                                         <Slider x:Name="RadiusSlider" Grid.Row="1" Grid.ColumnSpan="2" Minimum="20" Maximum="400" StepFrequency="5" Value="{Binding SnapRadius, Mode=TwoWay}" AutomationProperties.Name="磁吸触发距离"/>
                                     </Grid>
                                     <Grid ColumnSpacing="16">
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                                        <TextBlock Text="方向容差（半角）"/>
+                                        <TextBlock Text="左摇杆方向容差（半角）"/>
                                         <TextBlock Grid.Column="1" Text="{Binding ConeDegreesLabel}" Style="{StaticResource ValueTextStyle}"/>
-                                        <Slider Grid.Row="1" Grid.ColumnSpan="2" Minimum="15" Maximum="70" StepFrequency="1" Value="{Binding ConeDegrees, Mode=TwoWay}" AutomationProperties.Name="方向容差"/>
+                                        <Slider x:Name="StickConeSlider" Grid.Row="1" Grid.ColumnSpan="2" Minimum="15" Maximum="70" StepFrequency="1" Value="{Binding ConeDegrees, Mode=TwoWay}" AutomationProperties.Name="左摇杆方向容差（半角）"/>
+                                    </Grid>
+                                    <Grid ColumnSpacing="16">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                        <TextBlock Text="十字键方向容差（半角）"/>
+                                        <TextBlock Grid.Column="1" Text="{Binding DPadConeDegreesLabel}" Style="{StaticResource ValueTextStyle}"/>
+                                        <Slider x:Name="DPadConeSlider" Grid.Row="1" Grid.ColumnSpan="2" Minimum="5" Maximum="45" StepFrequency="1" Value="{Binding DPadConeDegrees, Mode=TwoWay}" AutomationProperties.Name="十字键方向容差（半角）"/>
+                                    </Grid>
+                                    <Grid ColumnSpacing="16">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                        <TextBlock Text="摇杆死区"/>
+                                        <TextBlock Grid.Column="1" Text="{Binding DeadZoneLabel}" Style="{StaticResource ValueTextStyle}"/>
+                                        <Slider x:Name="DeadZoneSlider" Grid.Row="1" Grid.ColumnSpan="2" Minimum="0.08" Maximum="0.45" StepFrequency="0.01" Value="{Binding DeadZone, Mode=TwoWay}" AutomationProperties.Name="摇杆死区"/>
                                     </Grid>
                                     <Grid ColumnSpacing="16">
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -130,16 +197,19 @@
                                 </StackPanel>
                             </Border>
                             <Border Style="{StaticResource CardStyle}">
-                                <StackPanel Spacing="20">
-                                    <TextBlock Text="滚动与按键" Style="{StaticResource SubtitleTextBlockStyle}"/>
+                                <StackPanel Spacing="18">
+                                    <TextBlock Text="滚动与触发" Style="{StaticResource SubtitleTextBlockStyle}"/>
                                     <Grid ColumnSpacing="16">
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                                         <TextBlock Text="滚动速度"/>
                                         <TextBlock Grid.Column="1" Text="{Binding ScrollSpeedLabel}" Style="{StaticResource ValueTextStyle}"/>
-                                        <Slider Grid.Row="1" Grid.ColumnSpan="2" Minimum="1" Maximum="24" StepFrequency="0.5" Value="{Binding ScrollSpeed, Mode=TwoWay}" AutomationProperties.Name="滚动速度"/>
+                                        <Slider Grid.Row="1" Grid.ColumnSpan="2" Minimum="1" Maximum="36" StepFrequency="0.5" Value="{Binding ScrollSpeed, Mode=TwoWay}" AutomationProperties.Name="滚动速度"/>
                                     </Grid>
-                                    <ToggleSwitch Header="滚动方向" OnContent="反转方向" OffContent="标准方向" IsOn="{Binding InvertScroll, Mode=TwoWay}" AutomationProperties.Name="反转滚动方向"/>
+                                    <Grid>
+                                        <TextBlock Text="反转滚动方向" VerticalAlignment="Center"/>
+                                        <ToggleSwitch Style="{StaticResource RowSwitchStyle}" IsOn="{Binding InvertScroll, Mode=TwoWay}" AutomationProperties.Name="反转滚动方向"/>
+                                    </Grid>
                                     <Grid ColumnSpacing="16">
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -158,32 +228,74 @@
                             </Border>
                         </StackPanel>
 
-                        <StackPanel x:Name="HelpPanel" Visibility="Collapsed" Spacing="16">
+                        <StackPanel x:Name="BindingsPanel" Visibility="Collapsed" Spacing="16">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="按住主/副扳机并拨动左摇杆即可执行左键拖动。" Style="{StaticResource SecondaryTextStyle}" VerticalAlignment="Center"/>
+                                <Button Grid.Column="1" MinWidth="104" Content="恢复默认" Click="ResetBindingsClick"/>
+                            </Grid>
                             <Border Style="{StaticResource CardStyle}">
-                                <StackPanel Spacing="16">
-                                    <TextBlock Text="手柄连接" Style="{StaticResource SubtitleTextBlockStyle}"/>
-                                    <TextBlock Text="连接 Xbox 或 DualSense 后自动识别。多个输入设备同时存在时，可以指定要使用的类型。" Style="{StaticResource SecondaryTextStyle}"/>
-                                    <ComboBox x:Name="ControllerChoice" Header="使用的手柄" HorizontalAlignment="Stretch" SelectedIndex="{Binding ControllerIndex, Mode=TwoWay}" AutomationProperties.Name="优先手柄">
-                                        <ComboBoxItem Content="自动（优先 DualSense）"/>
-                                        <ComboBoxItem Content="仅 Xbox / XInput"/>
-                                        <ComboBoxItem Content="仅 DualSense"/>
-                                    </ComboBox>
+                                <Grid ColumnSpacing="20" RowSpacing="16">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="210"/></Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+                                    <TextBlock Text="确定（鼠标左键单击）" VerticalAlignment="Center"/>
+                                    <ComboBox x:Name="ConfirmChoice" Grid.Column="1" HorizontalAlignment="Stretch" SelectedIndex="{Binding ConfirmIndex, Mode=TwoWay}" AutomationProperties.Name="确定按键"/>
+
+                                    <TextBlock Grid.Row="1" Text="主扳机（左键 / 长按右键 / 拖动）" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                    <ComboBox x:Name="PrimaryTriggerChoice" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" SelectedIndex="{Binding PrimaryTriggerIndex, Mode=TwoWay}" AutomationProperties.Name="主扳机按键"/>
+
+                                    <TextBlock Grid.Row="2" Text="副扳机（左键 / 长按右键 / 拖动）" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                    <ComboBox x:Name="SecondaryTriggerChoice" Grid.Row="2" Grid.Column="1" HorizontalAlignment="Stretch" SelectedIndex="{Binding SecondaryTriggerIndex, Mode=TwoWay}" AutomationProperties.Name="副扳机按键"/>
+
+                                    <TextBlock Grid.Row="3" Text="独立右键单击" VerticalAlignment="Center"/>
+                                    <ComboBox x:Name="RightClickChoice" Grid.Row="3" Grid.Column="1" HorizontalAlignment="Stretch" SelectedIndex="{Binding RightClickIndex, Mode=TwoWay}" AutomationProperties.Name="独立右键按键"/>
+
+                                    <TextBlock Grid.Row="4" Text="主任务视图键" VerticalAlignment="Center"/>
+                                    <ComboBox x:Name="TaskViewChoice" Grid.Row="4" Grid.Column="1" HorizontalAlignment="Stretch" SelectedIndex="{Binding TaskViewIndex, Mode=TwoWay}" AutomationProperties.Name="主任务视图按键"/>
+
+                                    <TextBlock Grid.Row="5" Text="副任务视图键" VerticalAlignment="Center"/>
+                                    <ComboBox x:Name="SecondaryTaskViewChoice" Grid.Row="5" Grid.Column="1" HorizontalAlignment="Stretch" SelectedIndex="{Binding SecondaryTaskViewIndex, Mode=TwoWay}" AutomationProperties.Name="副任务视图按键"/>
+
+                                    <TextBlock Grid.Row="6" Text="吸附开关快捷键" VerticalAlignment="Center"/>
+                                    <ComboBox x:Name="ToggleSnapChoice" Grid.Row="6" Grid.Column="1" HorizontalAlignment="Stretch" SelectedIndex="{Binding ToggleSnapIndex, Mode=TwoWay}" AutomationProperties.Name="吸附开关按键"/>
+
+                                    <TextBlock Grid.Row="7" Text="打开控制台" VerticalAlignment="Center"/>
+                                    <ComboBox x:Name="ShowWindowChoice" Grid.Row="7" Grid.Column="1" HorizontalAlignment="Stretch" SelectedIndex="{Binding ShowWindowIndex, Mode=TwoWay}" AutomationProperties.Name="打开控制台按键"/>
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+
+                        <StackPanel x:Name="WhitelistPanel" Visibility="Collapsed" Spacing="16">
+                            <TextBlock Text="白名单应用获得焦点时，自动关闭吸附，保留自由移动与点击。应用全屏或获得焦点时，手柄无法唤起控制台。" Style="{StaticResource SecondaryTextStyle}"/>
+                            <Border Style="{StaticResource CardStyle}">
+                                <StackPanel Spacing="14">
+                                    <TextBlock Text="白名单应用" Style="{StaticResource SubtitleTextBlockStyle}"/>
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <TextBox x:Name="AppInput" PlaceholderText="输入进程名或路径（如 game.exe）" AutomationProperties.Name="添加禁用吸附的应用"/>
+                                        <Button Grid.Column="1" MinWidth="72" VerticalAlignment="Center" Content="添加" Click="AddAppClick"/>
+                                        <Button Grid.Column="2" MinWidth="104" VerticalAlignment="Center" Content="选择程序…" Click="BrowseAppClick"/>
+                                    </Grid>
+                                    <StackPanel x:Name="DisabledAppsList" Spacing="8"/>
                                 </StackPanel>
                             </Border>
-                            <Expander Header="Xbox 手柄" HorizontalAlignment="Stretch" IsExpanded="True">
-                                <TextBlock Text="支持系统识别为 XInput 的 USB、蓝牙和无线适配器连接。使用 LT / RT 点击，LB / RB 打开任务视图。" Style="{StaticResource SecondaryTextStyle}"/>
-                            </Expander>
-                            <Expander Header="DualSense / DualSense Edge" HorizontalAlignment="Stretch">
-                                <TextBlock Text="通过原生 HID 读取 USB 和蓝牙输入。使用 L2 / R2 点击，L1 / R1 打开任务视图。若被 Steam Input 或 HidHide 隐藏，请检查相关桌面映射配置。" Style="{StaticResource SecondaryTextStyle}"/>
-                            </Expander>
-                            <Expander Header="为什么有些窗口不会吸附？" HorizontalAlignment="Stretch">
-                                <TextBlock Text="吸附依赖目标程序暴露的无障碍控件树。自绘画布和部分游戏不提供控件时，仍可自由移动。操作管理员窗口时，MagicJoystick 也需要相应权限。" Style="{StaticResource SecondaryTextStyle}"/>
-                            </Expander>
                             <Border Style="{StaticResource CardStyle}">
-                                <StackPanel Spacing="10">
-                                    <TextBlock x:Name="AboutTitle" Text="MagicJoystick" Style="{StaticResource SubtitleTextBlockStyle}"/>
-                                    <TextBlock Text="Windows App SDK · WinUI 3" Style="{StaticResource SecondaryTextStyle}"/>
-                                    <TextBlock Text="设置在修改后自动保存。重连或恢复导航后，请先松开所有操作输入。" Style="{StaticResource SecondaryTextStyle}"/>
+                                <StackPanel Spacing="14">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <TextBlock Text="游戏安装目录" Style="{StaticResource SubtitleTextBlockStyle}" VerticalAlignment="Center"/>
+                                        <Button Grid.Column="1" MinWidth="104" Content="添加目录…" Click="BrowseFolderClick"/>
+                                    </Grid>
+                                    <Grid>
+                                        <TextBlock Text="自动识别常见游戏库目录" VerticalAlignment="Center"/>
+                                        <ToggleSwitch x:Name="AutoDetectGamesSwitch" Style="{StaticResource RowSwitchStyle}" IsOn="{Binding AutoDetectGameFolders, Mode=TwoWay}" AutomationProperties.Name="自动识别常见游戏库目录"/>
+                                    </Grid>
+                                    <StackPanel x:Name="GameFoldersList" Spacing="8"/>
+                                    <TextBlock x:Name="DetectedFoldersText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
                             </Border>
                         </StackPanel>

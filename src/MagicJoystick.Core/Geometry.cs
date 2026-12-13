@@ -23,7 +23,8 @@ public readonly record struct Box(double X, double Y, double Width, double Heigh
     public Vec Center => new(X + Width / 2, Y + Height / 2);
     public double Area => Math.Max(0, Width) * Math.Max(0, Height);
     public bool Contains(Vec point) => point.X >= X && point.X <= X + Width && point.Y >= Y && point.Y <= Y + Height;
-    public bool Contains(Box inner, double tolerance = 2.0) =>
+    public const double ContainmentTolerance = 2.0;
+    public bool Contains(Box inner, double tolerance = ContainmentTolerance) =>
         inner.X >= X - tolerance && inner.Y >= Y - tolerance &&
         inner.X + inner.Width <= X + Width + tolerance &&
         inner.Y + inner.Height <= Y + Height + tolerance;
@@ -66,29 +67,62 @@ public sealed record Target(string Id, string Name, Box Bounds, nint Window);
 
 public static class SnapSelector
 {
-    private const double LateralPenaltyWeight = 2.5;
-    private readonly record struct Candidate(Target Target, int Tier, double Score, double Distance, double Alignment, double Area);
+    private const double StickWeight = 4, DPadWeight = 12, DPadDistanceLimit = 3;
+    internal readonly record struct Candidate(Target Target, int Tier, double Score, double Distance, double Alignment, double Area);
+
+    private static double CosDegrees(double degrees) => Math.Cos(degrees * Math.PI / 180);
+
+    // Use the nearest edge for both inputs. Normalize the input once per search
+    // so diagonal D-pad presses have exactly the same angular limits as axial ones.
+    private static bool InCone(Box bounds, Vec origin, Vec unit, double minCos, double radius,
+        out double distance, out double alignment)
+    {
+        var delta = bounds.ClosestPoint(origin) - origin;
+        distance = delta.Length;
+        alignment = distance > 0 ? delta.Dot(unit) / distance : 0;
+        return distance > 0 && distance <= radius && alignment > 0 && alignment + 1e-12 >= minCos;
+    }
+
+    // d * (1 + k * sin²(theta)), with no per-target trigonometry.
+    private static double DirectionScore(double distance, double alignment, double weight) =>
+        distance * (1 + weight * Math.Max(0, 1 - alignment * alignment));
+
+    private static bool Better(Candidate a, Candidate b)
+    {
+        if (a.Tier != b.Tier) return a.Tier < b.Tier;
+        if (a.Score < b.Score - 0.01) return true;
+        if (a.Score > b.Score + 0.01) return false;
+        if (a.Alignment > b.Alignment + 0.0001) return true;
+        if (a.Alignment < b.Alignment - 0.0001) return false;
+        if (a.Area != b.Area) return a.Area < b.Area;
+        return string.CompareOrdinal(a.Target.Id, b.Target.Id) < 0;
+    }
 
     public static Target? Find(Vec origin, Vec direction, IEnumerable<Target> targets, double radius, double coneDegrees,
         string? excludedId = null, double nestingPadding = 16.0, double corridorHalfWidth = 6.0)
+        => Find(origin, direction, targets, radius, coneDegrees,
+            excludedId, nestingPadding, corridorHalfWidth, new());
+
+    internal static Target? Find(Vec origin, Vec direction, IEnumerable<Target> targets, double radius, double coneDegrees,
+        string? excludedId, double nestingPadding, double corridorHalfWidth, List<Candidate> candidates)
     {
         if (direction.Length == 0 || radius <= 0) return null;
         var unit = direction.Normalized;
-        var minCos = Math.Cos(coneDegrees * Math.PI / 180);
+        var minCos = CosDegrees(coneDegrees);
         var corridor = Math.Max(0, corridorHalfWidth);
-        var candidates = new List<Candidate>();
-        foreach (var target in targets)
+        if (targets is IReadOnlyList<Target> list)
         {
-            if (excludedId is not null && target.Id == excludedId) continue;
-            if (target.Bounds.Contains(origin)) continue;
-            var closest = target.Bounds.ClosestPoint(origin);
-            var delta = closest - origin;
-            var distance = delta.Length;
-            if (distance <= 0 || distance > radius) continue;
+            for (var i = 0; i < list.Count; i++) Consider(list[i]);
+        }
+        else
+        {
+            foreach (var target in targets) Consider(target);
+        }
 
-            var along = delta.Dot(unit);
-            var alignment = along / distance;
-            var perp = Math.Abs(delta.X * unit.Y - delta.Y * unit.X);
+        void Consider(Target target)
+        {
+            if (excludedId is not null && target.Id == excludedId) return;
+            if (!InCone(target.Bounds, origin, unit, minCos, radius, out var distance, out var alignment)) return;
             var rayHit = target.Bounds.RayDistance(origin, unit);
 
             int tier;
@@ -99,35 +133,19 @@ public static class SnapSelector
                 tier = 0;
                 score = hitDist;
             }
-            else if (along > 0 && perp <= corridor)
+            else
             {
-                // Tier 1: narrow anti-jitter corridor directly ahead.
-                tier = 1;
-                score = along + LateralPenaltyWeight * perp;
+                // The narrow corridor gets priority only inside the configured cone.
+                var lateralSquared = distance * distance * Math.Max(0, 1 - alignment * alignment);
+                tier = lateralSquared <= corridor * corridor + 1e-9 ? 1 : 2;
+                score = DirectionScore(distance, alignment, StickWeight);
             }
-            else if (alignment >= minCos)
-            {
-                // Tier 2: directional cone fallback ranked by lateral-penalized score.
-                tier = 2;
-                score = along + LateralPenaltyWeight * perp;
-            }
-            else continue;
 
             candidates.Add(new(target, tier, score, distance, alignment, target.Bounds.Area));
         }
         if (candidates.Count == 0) return null;
 
         // Step 1: pick the best candidate deterministically by tier, then directional score, alignment, and smaller area.
-        static bool Better(Candidate a, Candidate b)
-        {
-            if (a.Tier != b.Tier) return a.Tier < b.Tier;
-            if (a.Score < b.Score - 0.01) return true;
-            if (a.Score > b.Score + 0.01) return false;
-            if (a.Alignment > b.Alignment + 0.0001) return true;
-            if (a.Alignment < b.Alignment - 0.0001) return false;
-            return a.Area < b.Area;
-        }
-
         var best = candidates[0];
         for (var i = 1; i < candidates.Count; i++)
             if (Better(candidates[i], best)) best = candidates[i];
@@ -148,6 +166,49 @@ public static class SnapSelector
             best = nested.Value;
         }
         return best.Target;
+    }
+
+    internal static Target? FindDirectional(Vec origin, Vec direction, IReadOnlyList<Target> targets,
+        double coneDegrees, double scale, Func<Vec, nint>? rootAt, List<Candidate> candidates, out Vec landing)
+    {
+        landing = origin;
+        var unit = direction.Normalized;
+        var innerCos = CosDegrees(coneDegrees / 3);
+        var middleCos = CosDegrees(coneDegrees * 2 / 3);
+        var minCos = CosDegrees(coneDegrees);
+        for (var i = 0; i < targets.Count; i++)
+        {
+            var target = targets[i];
+            if (target.Bounds.Area <= 0 || !InCone(target.Bounds, origin, unit, minCos, double.PositiveInfinity,
+                out var distance, out var alignment)) continue;
+            var hit = target.Bounds.RayDistance(origin, unit);
+            var tier = hit.HasValue ? 0 : alignment + 1e-12 >= innerCos ? 1 : alignment + 1e-12 >= middleCos ? 2 : 3;
+            var score = hit ?? DirectionScore(distance, alignment, DPadWeight);
+            candidates.Add(new(target, tier, score, distance, alignment, target.Bounds.Area));
+        }
+        // Establish the relative distance guard from the first *visible* candidate.
+        // An occluded neighbor must not rule out a distant, unobstructed destination.
+        candidates.Sort(static (a, b) =>
+        {
+            var order = a.Distance.CompareTo(b.Distance);
+            return order != 0 ? order : string.CompareOrdinal(a.Target.Id, b.Target.Id);
+        });
+        Candidate? best = null;
+        var limit = double.PositiveInfinity;
+        foreach (var candidate in candidates)
+        {
+            if (candidate.Distance > limit) break;
+            if (best is { } winner && !Better(candidate, winner)) continue;
+            // Skip covered controls before traversing possible nested children.
+            var center = candidate.Target.Bounds.Center;
+            if (rootAt is not null && rootAt(center) != candidate.Target.Window) continue;
+            var goal = LandingPoint(origin, candidate.Target, targets, scale);
+            if (goal != center && rootAt is not null && rootAt(goal) != candidate.Target.Window) continue;
+            if (best is null) limit = candidate.Distance * DPadDistanceLimit;
+            best = candidate;
+            landing = goal;
+        }
+        return best?.Target;
     }
 
     public static Vec LandingPoint(Vec origin, Target target, IReadOnlyList<Target> allTargets, double dpiScale = 1.0)

@@ -37,6 +37,13 @@ internal sealed class DesktopInput : IDesktopInput
         Changed?.Invoke();
     }
 
+    public void MouseButton(bool right, bool down)
+    {
+        var flag = right ? (down ? 0x0008u : 0x0010u) : (down ? 0x0002u : 0x0004u);
+        Send(Mouse(flag));
+        if (!down) Changed?.Invoke();
+    }
+
     public void Scroll(int vertical, int horizontal)
     {
         if (vertical != 0) Send(Mouse(0x0800, vertical));

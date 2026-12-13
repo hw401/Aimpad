@@ -171,14 +171,63 @@ internal static class RetryCheck
             var mode = "success";
             using var scanner = Create("success", 2000, (root, _) => ScanPolicy.IsShellScope(root.Scope) ? "success" : mode);
             await Until(scanner, () => App(scanner) is { Complete: true, Targets.Length: 4 });
+            var original = App(scanner)!.Targets;
             mode = "slow-rescan";
             scanner.RequestRefresh(ScanRefreshReason.Explicit);
             await Task.Delay(320); // Longer than the old 200ms RetainedUntil cliff while slow-rescan (~640ms) is still running.
             var mid = App(scanner)!;
-            Require(mid.Targets.Length == 4 && mid.Targets.All(t => t.Name == "fixture"), "Double-buffer dropped or mixed targets mid-rescan");
+            Require(ReferenceEquals(original, mid.Targets) && mid.Targets.All(t => t.Name == "fixture"), "Double-buffer rebuilt or mixed targets mid-rescan");
             await Until(scanner, () => App(scanner) is { Complete: true } snap && snap.Targets.Any(t => t.Name == "rescan-0"));
             Require(App(scanner)!.Targets.Length == 4 && App(scanner)!.Targets.All(t => t.Name.StartsWith("rescan-", StringComparison.Ordinal)),
                 "Completed rescan did not atomically swap buffer");
+        });
+        foreach (var subtree in new[] { false, true })
+        await Check((subtree ? "局部" : "整窗") + "慢扫描不能覆盖更新的坐标，原范围重新扫描", async () =>
+        {
+            using var scanner = Create("success", dynamic: (root, start) => root.Handle != 11 || start == 1
+                ? "success" : start == 2 ? "slow-rescan" : "shifted");
+            await Until(scanner, () => App(scanner) is { Complete: true, Targets.Length: 4 });
+            if (subtree) scanner.NotifyChange(11, new(ScanRefreshReason.Structure, RuntimeId: "fixture:1", StructureChangeType: 2));
+            else scanner.RequestRefresh();
+            await Until(scanner, () => App(scanner)?.Complete == false);
+            scanner.NotifyChange(11, new(ScanRefreshReason.Property, RuntimeId: "fixture:100",
+                PropertyId: AutomationEventSink.BoundingRectanglePropertyId, X: 3022, Y: 10, Width: 20, Height: 20));
+            await Until(scanner, () => scanner.Diagnostics.LeafPatches > 0 && App(scanner)?.Complete == true);
+            var result = App(scanner)!;
+            Require(scanner.Diagnostics.SupersededScans == 1 && result.Targets.Single(t => t.Id == "fixture-100").Bounds.X == 3022 &&
+                scanner.Diagnostics.SubtreeScanPasses == (subtree ? 1 : 0) && scanner.Diagnostics.AppScanPasses == (subtree ? 1 : 2),
+                "Older completion won or original scan scope was lost");
+        });
+        await Check("任务栏失效丢弃旧批次，等量图标延迟移动后收敛，桌面保持不变", async () =>
+        {
+            var clock = new Stopwatch();
+            using var scanner = Create("success", dynamic: (root, start) => root.Handle != 33 ? "success" :
+                start == 2 ? "slow-rescan" : clock.ElapsedMilliseconds >= 850 ? "shifted" : "success");
+            RootScanSnapshot? Bar() => scanner.Snapshot.Roots.FirstOrDefault(r => r.Root.Handle == 33);
+            await Until(scanner, () => Bar()?.Complete == true);
+            scanner.RequestRefresh(ScanRefreshReason.TaskbarLayout);
+            await Until(scanner, () => Bar()?.Complete == false);
+            await Task.Delay(100);
+            clock.Start();
+            scanner.RequestRefresh(ScanRefreshReason.TaskbarLayout);
+            await Until(scanner, () => Bar()?.Targets.Any(t => t.Bounds.X == 22) == true, 4000);
+            await Task.Delay(800);
+            var d = scanner.Diagnostics;
+            await Task.Delay(450);
+            Require(d.SupersededScans >= 1 && d.DesktopScanPasses == 1 && d.TaskbarScanPasses >= 4 &&
+                d.TaskbarScanPasses == scanner.Diagnostics.TaskbarScanPasses && Bar()!.Targets.Length == 4,
+                "Missed supersession, repeated desktop traversal or taskbar polling after convergence");
+        });
+        await Check("任务栏按需校验布局未变时只扫描一次，不打扰应用与桌面", async () =>
+        {
+            using var scanner = Create("success");
+            await Until(scanner, () => scanner.Diagnostics.TaskbarScanPasses == 1 && scanner.Diagnostics.AppScanPasses == 1);
+            scanner.RequestRefresh(ScanRefreshReason.TaskbarProbe);
+            await Until(scanner, () => scanner.Diagnostics.TaskbarScanPasses == 2);
+            await Task.Delay(550);
+            var d = scanner.Diagnostics;
+            Require(d.TaskbarScanPasses == 2 && d.DesktopScanPasses == 1 && d.AppScanPasses == 1,
+                "Unchanged taskbar probe caused extra scans");
         });
         await Check("单节点属性变更与子节点移除零遍历原地修补缓存，不触发全窗重扫", async () =>
         {
@@ -198,6 +247,20 @@ internal static class RetryCheck
             await Until(scanner, () => !App(scanner)!.Targets.Any(t => t.Id is "fixture-1" or "fixture-100"));
             Require(App(scanner)!.Targets.Length == 1 && App(scanner)!.Targets.Single().Id == "fixture-0" && scanner.Diagnostics.AppScanPasses == passesBefore,
                 "ChildRemoved did not prune subtree in-place");
+        });
+        foreach (var enabledAgain in new[] { true, false })
+        await Check(enabledAgain ? "缺少重新启用通知时按原标识找回控件" : "持续禁用控件仅复查一次，保持不可吸附", async () =>
+        {
+            using var scanner = Create("success", dynamic: (root, start) =>
+                root.Handle == 11 && (start == 2 || !enabledAgain && start > 2) ? "disabled" : "success");
+            await Until(scanner, () => App(scanner) is { Complete: true, Targets.Length: 4 });
+            scanner.RequestRefresh();
+            await Until(scanner, () => App(scanner) is { Complete: true, Targets.Length: 3 });
+            await Until(scanner, () => scanner.Diagnostics.SubtreeScanPasses == 1, 2500);
+            await Task.Delay(500);
+            Require(App(scanner)!.Targets.Any(t => t.Id == "fixture-2") == enabledAgain &&
+                scanner.Diagnostics.AppScanPasses == 2 && scanner.Diagnostics.SubtreeScanPasses == 1,
+                "Disabled button was not rechecked exactly once");
         });
         await Check("容器变更仅定向重扫受影响子树，保留未变更兄弟并在节点缺失时自动全量兜底", async () =>
         {

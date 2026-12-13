@@ -1,3 +1,4 @@
+using System.Text.Json;
 using MagicJoystick.Core;
 
 var tests = new (string Name, Action Run)[]
@@ -58,10 +59,21 @@ var tests = new (string Name, Action Run)[]
         True(!ScanPolicy.IsUsable(ScanScope.Foreground, 1, 2, false)); True(!ScanPolicy.IsUsable(ScanScope.Attention, 1, 2, false));
         True(ScanPolicy.IsUsable(ScanScope.Foreground, 2, 2, false));
     }),
-    ("桌面任务栏仅响应启动和应用窗口生命周期", () =>
+    ("合并间隔内收到的最后一次事件仍会按期唤醒扫描线程", () =>
+    {
+        var gate = new ScanRefreshGate();
+        gate.Signal(ScanRefreshReason.Startup); gate.Consume(0);
+        gate.Signal(ScanRefreshReason.TaskbarLayout);
+        Equal(ScanRefreshReason.None, gate.Consume(40)); Equal(40, gate.WaitMs(40));
+        Equal(0, gate.WaitMs(90)); Equal(ScanRefreshReason.TaskbarLayout, gate.Consume(90));
+        Equal(Timeout.Infinite, gate.WaitMs(91));
+    }),
+    ("任务栏响应布局变更，普通应用事件不触发 Shell 重扫", () =>
     {
         True(ScanPolicy.ShouldRefreshShell(ScanRefreshReason.Startup));
         True(ScanPolicy.ShouldRefreshShell(ScanRefreshReason.WindowLifecycle));
+        True(ScanPolicy.ShouldRefreshShell(ScanRefreshReason.TaskbarLayout));
+        True(ScanPolicy.ShouldRefreshShell(ScanRefreshReason.TaskbarProbe));
         True(ScanPolicy.ShouldRefreshShell(ScanRefreshReason.Focus | ScanRefreshReason.WindowLifecycle));
         foreach (var reason in new[] { ScanRefreshReason.Focus, ScanRefreshReason.Foreground, ScanRefreshReason.Input,
             ScanRefreshReason.Structure, ScanRefreshReason.Property, ScanRefreshReason.Invocation, ScanRefreshReason.Explicit })
@@ -72,6 +84,13 @@ var tests = new (string Name, Action Run)[]
         var tracker = new WindowLifecycleTracker(); tracker.Seed(10);
         True(!tracker.Open(10, true)); True(!tracker.Open(10, true));
         True(tracker.Close(10)); True(!tracker.Close(10));
+    }),
+    ("托盘隐藏和同一窗口恢复分别刷新布局，重复事件去重，销毁清理", () =>
+    {
+        var tracker = new WindowLifecycleTracker(); tracker.Seed(10);
+        True(!tracker.Hide(20)); True(tracker.Hide(10)); True(!tracker.Hide(10));
+        True(tracker.Restore(10)); True(!tracker.Restore(10)); True(!tracker.Open(10, true));
+        True(tracker.Hide(10)); True(tracker.Close(10)); True(!tracker.Restore(10)); True(tracker.Open(10, true));
     }),
     ("Task View和系统菜单不计作应用启动关闭", () =>
     {
@@ -132,15 +151,77 @@ var tests = new (string Name, Action Run)[]
         var diagonal = new Target("diagonal", "diagonal", new Box(-50, 22, 20, 20), 0); // Edge (-30, 22), Euclidean ~37 < 55
         Equal("corridor", SnapSelector.Find(default, new(-1, 0), [diagonal, almostStraight], 80, 40)?.Name);
     }),
-    ("射线未命中时扇形回退按横向偏航加权评分，优先方向更正的目标", () =>
+    ("射线和窄走廊未命中时按平方正弦评分，优先方向更正的目标", () =>
     {
-        // Both miss the ray and 6px corridor; betterAligned has along=55, perp=10 -> score=80;
-        // coneEdge has along=35, perp=22 -> score=90 (closer Euclidean ~41.3 < 55.9, but penalized for lateral drift).
+        // Both miss the 6px corridor. With k=4 the scores are about 63 and 88.
         var betterAligned = new Target("aligned", "aligned", new Box(-75, 10, 20, 20), 0); // Edge (-55, 10)
         var coneEdge = new Target("cone-edge", "cone-edge", new Box(-55, 22, 20, 20), 0); // Edge (-35, 22)
         Equal("aligned", SnapSelector.Find(default, new(-1, 0), [coneEdge, betterAligned], 80, 40)?.Name);
     }),
-    ("默认方向容差半角为 30 度", () => Equal(30.0, new Settings().ConeDegrees)),
+    ("摇杆与十字键默认半角分别为 25° 和 15°，旧默认值只迁移一次", () =>
+    {
+        var fresh = new Settings();
+        Near(25, fresh.ConeDegrees); Near(15, fresh.DPadConeDegrees);
+        Near(25, Settings.FromJson("""{"ConeDegrees":30}""").ConeDegrees);
+        Near(20, Settings.FromJson("""{"ConeDegrees":20}""").ConeDegrees);
+        var upgraded = Settings.FromJson("""{"ConeDegrees":20,"DPadConeDegrees":13}""");
+        Near(25, upgraded.ConeDegrees); Near(13, upgraded.DPadConeDegrees);
+        Near(15, Settings.FromJson("""{"ConeDegrees":15,"DPadConeDegrees":15}""").ConeDegrees);
+        Near(30, Settings.FromJson("""{"ConeDegrees":30,"DPadConeDegrees":15}""").ConeDegrees);
+        upgraded.ConeDegrees = 20;
+        Near(20, Settings.FromJson(JsonSerializer.Serialize(upgraded)).ConeDegrees);
+        Near(35, Settings.FromJson("""{"ConeDegrees":35}""").ConeDegrees);
+        var model = new SettingsViewModel(fresh) { ConeDegrees = 30, DPadConeDegrees = 23 };
+        Equal("30°", model.ConeDegreesLabel); Equal("23°", model.DPadConeDegreesLabel);
+        var saved = Settings.FromJson(JsonSerializer.Serialize(fresh));
+        Near(30, saved.ConeDegrees); Near(23, saved.DPadConeDegrees);
+        model.DPadConeDegrees = 90; Near(45, fresh.DPadConeDegrees);
+        model.DPadConeDegrees = 0; Near(5, fresh.DPadConeDegrees);
+        model.DPadConeDegrees = double.NaN; model.ConeDegrees = double.PositiveInfinity;
+        Near(15, fresh.DPadConeDegrees); Near(25, fresh.ConeDegrees);
+    }),
+    ("半角包含边界，窄走廊不突破摇杆 25°，十字键半角独立生效", () =>
+    {
+        static Target At(double degrees, double x) => new("edge", "edge", new(x, x * Math.Tan(degrees * Math.PI / 180), 8, 8), 0);
+        var stick = new Settings().ConeDegrees;
+        Equal("edge", SnapSelector.Find(default, new(1, 0), [At(25, 10)], 80, stick)?.Id);
+        Equal(null, SnapSelector.Find(default, new(1, 0), [At(25.01, 10)], 80, stick));
+        Equal(At(15, 100).Bounds.Center, PadLanding([At(15, 100)]));
+        Equal(default(Vec), PadLanding([At(15.01, 100)]));
+        Equal(At(17, 100).Bounds.Center, PadLanding([At(17, 100)], new() { ConeDegrees = 15, DPadConeDegrees = 18 }));
+    }),
+    ("相同角度档位内按方案 B 评分，十字键比摇杆更重视方向", () =>
+    {
+        // Edge offsets (100,20) and (84,22) are both in the 10°–15° band.
+        // The first wins at k=12, the second at k=4.
+        var aligned = T("aligned", 110, 30);
+        var nearer = T("nearer", 94, 32);
+        Equal(nearer, SnapSelector.Find(default, new(1, 0), [aligned, nearer], 140, 20));
+        Equal(aligned.Bounds.Center, PadLanding([nearer, aligned]));
+        Equal(aligned.Bounds.Center, PadLanding([aligned, nearer]));
+    }),
+    ("十字键按射线、5°、10°、15°分级，行列优先且有三倍距离保护", () =>
+    {
+        var near = T("outer", 110, 34);
+        var middle = T("middle", 170, 31);
+        var inner = T("inner", 240, 22);
+        var straight = T("straight", 300, 0);
+        Equal(middle.Bounds.Center, PadLanding([near, middle]));
+        Equal(inner.Bounds.Center, PadLanding([middle, inner, near]));
+        Equal(straight.Bounds.Center, PadLanding([near, straight, inner, middle]));
+        // Edge (40,9) is 41 px away, putting the inclusive cutoff at 123 px.
+        var side = T("side", 50, 19);
+        Equal(new Vec(133, 0), PadLanding([side, T("limit", 133, 0)]));
+        Equal(side.Bounds.Center, PadLanding([side, T("too-far", 134, 0)]));
+    }),
+    ("被遮挡近邻不参与三倍距离保护，八方向的斜向搜索按单位向量计算", () =>
+    {
+        var covered = T("covered", 50, 18);
+        Equal(new Vec(2000, 0), PadLanding([covered, T("far", 2000, 0)], rootAt: p => p.X == 50 ? 1 : 0));
+        var diagonal = new Vec(1, -1);
+        Equal(default(Vec), PadLanding([T("outside", 110, -60)], direction: diagonal));
+        Equal(new Vec(110, -70), PadLanding([T("inside", 110, -70)], direction: diagonal));
+    }),
     ("方向锥排除侧面的控件", () => Equal(null, SnapSelector.Find(default, new(1, 0), [T("side", 20, 100)], 420, 40))),
     ("半径外控件不吸附", () => Equal(null, SnapSelector.Find(default, new(1, 0), [T("far", 500, 0)], 420, 40))),
     ("排除光标所在控件，支持重叠目标", () => Equal("next", SnapSelector.Find(default, new(1, 0), [T("current", 0, 0), T("next", 50, 0)], 420, 40)?.Name)),
@@ -166,6 +247,168 @@ var tests = new (string Name, Action Run)[]
         var g = new TriggerGesture(); g.Update(0.3, 0, 480); Equal(null, g.Update(0.2, 80, 480)); Equal(null, g.Update(0.13, 100, 480)); Equal(false, g.Update(0.1, 110, 480));
     }),
     ("重置取消待发点击", () => { var g = new TriggerGesture(); g.Update(1, 0, 480); g.Reset(); Equal(null, g.Update(0, 800, 480)); }),
+    ("首次启动询问标记与关闭到托盘设置独立保存，旧版默认关闭到托盘", () =>
+    {
+        var settings = Settings.FromJson("{}");
+        True(!settings.StartupPrompted && settings.MinimizeOnClose);
+        var model = new SettingsViewModel(settings);
+        string? changed = null;
+        model.SettingChanged += name => changed = name;
+        model.MinimizeOnClose = false;
+        Equal(nameof(SettingsViewModel.MinimizeOnClose), changed);
+        settings.StartupPrompted = true;
+        var saved = Settings.FromJson(JsonSerializer.Serialize(settings));
+        True(saved.StartupPrompted && !saved.MinimizeOnClose);
+    }),
+    ("Xbox 与 DualSense USB、蓝牙各报告格式支持八方向和回中", () =>
+    {
+        Vec[] directions = [new(0,-1), new(1,-1), new(1,0), new(1,1), new(0,1), new(-1,1), new(-1,0), new(-1,-1), default];
+        ushort[] xbox = [1,9,8,10,2,6,4,5,0];
+        for (var i = 0; i < directions.Length; i++)
+        {
+            Equal(directions[i], ControllerState.XInputDPad((ushort)(0x1010 | xbox[i])));
+            foreach (var (size, id, index) in new[] { (64, 1, 8), (10, 1, 5), (78, 1, 5), (78, 0x31, 9) })
+            {
+                var packet = new byte[size]; packet[0] = (byte)id; packet[index] = (byte)(0x20 | i);
+                True(DualSenseReport.TryParse(packet, out var state));
+                Equal(directions[i], state.DPad); True(state.IsPressed(GamepadButton.South));
+            }
+        }
+        Equal(default(Vec), ControllerState.XInputDPad(15));
+    }),
+    ("十字键不受固定半径限制，过远的直线目标让位，反向和原位置除外", () =>
+    {
+        var (d, e) = Engine(new() { SnapRadius = 20, ConeDegrees = 15 });
+        Target[] targets = [T("self", 0, 0), T("back", -40, 0), T("outside", 10, 40), T("far", 2000, 0), T("near", 450, 100)];
+        e.Tick(new ControllerState { DPad = new(1, 0) }, targets, 10, 0.008);
+        True(d.Cursor.X is > 0 and < 450 && e.SnapVisual.Active);
+        e.Tick(default, targets, 200, 0.008);
+        Equal(new Vec(450, 100), d.Cursor); True(!e.SnapVisual.Active);
+        e.Tick(new ControllerState { DPad = new(1, 0) }, targets, 210, 0.008);
+        True(d.Cursor.X is > 450 and < 2000 && e.SnapVisual.Active);
+        e.Tick(default, targets, 400, 0.008);
+        Equal(new Vec(2000, 0), d.Cursor);
+    }),
+    ("十字键按边缘距离排序，跳过被遮挡落点，斜向一次跳转", () =>
+    {
+        var d = new FakeDesktop(); var e = new InputEngine(d, new(), p => p.X == 60 ? 99 : 0);
+        e.Tick(default, [], 0, 0.008);
+        Target[] targets = [T("covered", 60, 0), T("further-edge", 180, 0), new("wide", "wide", new(90, -20, 800, 40), 0)];
+        e.Tick(new ControllerState { DPad = new(1, 0) }, targets, 10, 0.008);
+        e.Tick(default, targets, 150, 0.008);
+        Equal(new Vec(110, 0), d.Cursor);
+        e.Tick(new ControllerState { DPad = new(1, -1) }, [T("right", 155, 0), T("diagonal", 390, -200)], 160, 0.008);
+        True(e.SnapVisual.Active && d.Cursor.X > 110 && d.Cursor.Y < 0);
+        e.Tick(default, [], 360, 0.008);
+        Equal(new Vec(390, -200), d.Cursor);
+    }),
+    ("十字键按下与换向立即导航，长按按间隔查询，超时不补跳", () =>
+    {
+        var (d, e) = Engine(); var count = 0;
+        IReadOnlyList<Target> Query(Vec origin, double radius)
+        {
+            True(double.IsPositiveInfinity(radius)); count++;
+            return [T("next", origin.X + 500, 0), T("previous", origin.X - 500, 0)];
+        }
+        var right = new ControllerState { DPad = new(1, 0) };
+        foreach (var time in new[] { 10, 20, 339 }) e.Tick(right, Query, time, 0.008);
+        Equal(1, count); Near(500, d.Cursor.X);
+        foreach (var time in new[] { 340, 569, 570, 2000 }) e.Tick(right, Query, time, 0.008);
+        Equal(4, count); True(d.Cursor.X is > 1500 and < 2000);
+        e.Tick(right, Query, 2180, 0.008);
+        Equal(4, count); Near(2000, d.Cursor.X);
+        e.Tick(right with { DPad = new(-1, 0) }, Query, 2190, 0.008);
+        True(e.SnapVisual.Active && d.Cursor.X is > 1500 and < 2000);
+        e.Tick(default, Query, 2400, 0.008);
+        Equal(5, count); Near(1500, d.Cursor.X);
+    }),
+    ("十字键与摇杆在不同 DPI 下的吸附位置、速度、圆圈半径和淡出逐帧一致", () =>
+    {
+        foreach (var scale in new[] { 1.0, 1.5, 2.0 })
+        {
+            var (padDesktop, pad) = Engine(new() { SnapRadius = 20 });
+            var (stickDesktop, stick) = Engine(new() { SnapRadius = 160 });
+            Target[] targets = [T("button", 140 * scale, 0)];
+            foreach (var time in new[] { 10, 26, 58, 92, 114, 130 })
+            {
+                pad.Tick(time <= 26 ? new ControllerState { DPad = new(1, 0) } : default, targets, time, 0.008, scale);
+                stick.Tick(time <= 26 ? State(lx: 1) : default, targets, time, 0.008, scale);
+                Equal(stickDesktop.Cursor, padDesktop.Cursor);
+                Equal(stick.SnapVisual, pad.SnapVisual);
+                if (time == 10) True(pad.SnapVisual.Active && pad.SnapVisual.RadiusDip > SnapVisualState.MinRadiusDip);
+                if (time == 114) True(pad.SnapVisual.Opacity is > 0 and < 1);
+            }
+            Near(140 * scale, padDesktop.Cursor.X); True(!pad.SnapVisual.Active);
+        }
+    }),
+    ("十字键同向连按衔接下一目标，滑行中确认先落位并隐藏圆圈", () =>
+    {
+        var (d, e) = Engine();
+        var right = new ControllerState { DPad = new(1, 0) };
+        Target[] targets = [T("first", 500, 0), T("second", 1000, 0)];
+        e.Tick(right, targets, 10, 0.008);
+        e.Tick(default, targets, 25, 0.008);
+        True(e.SnapVisual.Active && d.Cursor.X is > 0 and < 500);
+        e.Tick(right, targets, 40, 0.008);
+        True(e.SnapVisual.Active && d.Cursor.X is > 500 and < 1000);
+        e.Tick(State(buttons: GamepadButtons.South), targets, 55, 0.008);
+        Near(1000, d.Cursor.X); Equal(false, d.Clicks.Single()); True(!e.SnapVisual.Active);
+    }),
+    ("十字键中途反向从当前位置滑行，换到空方向后立即停止", () =>
+    {
+        var (d, e) = Engine();
+        Target[] targets = [T("right", 700, 0), T("left", -700, 0)];
+        e.Tick(new ControllerState { DPad = new(1, 0) }, targets, 10, 0.008);
+        var mid = d.Cursor.X;
+        e.Tick(new ControllerState { DPad = new(-1, 0) }, targets, 20, 0.008);
+        True(e.SnapVisual.Active && d.Cursor.X < mid && d.Cursor.X > -700);
+        var at = d.Cursor;
+        e.Tick(new ControllerState { DPad = new(0, 1) }, targets, 30, 0.008);
+        e.Tick(default, [], 230, 0.008);
+        Equal(at, d.Cursor); True(!e.SnapVisual.Active);
+    }),
+    ("十字键长按间隔短于滑行时长时先到达目标再选下一项", () =>
+    {
+        var (d, e) = Engine(new() { RepeatMs = 120 });
+        var right = new ControllerState { DPad = new(1, 0) };
+        Target[] targets = [T("first", 500, 0), T("second", 1000, 0), T("third", 1500, 0)];
+        foreach (var time in new[] { 10, 200, 340, 460 }) e.Tick(right, targets, time, 0.008);
+        True(d.Cursor.X is > 500 and < 1000 && e.SnapVisual.Active);
+        e.Tick(right, targets, 520, 0.008);
+        True(d.Cursor.X is > 1000 and < 1500 && e.SnapVisual.Active);
+        e.Tick(default, [], 710, 0.008); Near(1500, d.Cursor.X);
+    }),
+    ("十字键无目标时取消惯性和正在进行的吸附，原地停留且右摇杆照常滚动", () =>
+    {
+        foreach (var glide in new[] { false, true })
+        {
+            var (d, e) = Engine();
+            Target[] targets = glide ? [T("glide", 80, 0)] : [];
+            e.Tick(State(lx: 1), targets, 10, 0.016);
+            var origin = d.Cursor;
+            var up = State(ry: -1) with { DPad = new(0, -1) };
+            e.Tick(up, targets, 20, 0.016); e.Tick(up, targets, 520, 0.016);
+            e.Tick(default, targets, 550, 0.016);
+            Equal(origin, d.Cursor); True(!e.SnapVisual.Active && d.Vertical != 0);
+        }
+    }),
+    ("十字键遵守过滤、吸附开关、拖动与重连回中要求", () =>
+    {
+        var settings = new Settings(); var (d, e) = Engine(settings);
+        var right = new ControllerState { DPad = new(1, 0) };
+        Target[] targets = [T("target", 900, 0)];
+        e.Tick(right, targets, 10, 0.008, snapAllowed: false); e.Tick(right, targets, 500, 0.008);
+        Equal(default(Vec), d.Cursor);
+        e.Tick(default, [], 510, 0.008);
+        settings.SnapEnabled = false; e.Tick(right, targets, 520, 0.008); settings.SnapEnabled = true;
+        Equal(default(Vec), d.Cursor);
+        e.Reset(); e.Tick(right, targets, 530, 0.008); e.Tick(right, targets, 900, 0.008);
+        Equal(default(Vec), d.Cursor);
+        e.Tick(default, [], 910, 0.008);
+        e.Tick(State(lx: 1, lt: 1), targets, 920, 0.008);
+        True(e.IsDragging); var at = d.Cursor;
+        e.Tick(right with { LeftTrigger = 1 }, targets, 930, 0.008); Equal(at, d.Cursor);
+    }),
     ("USB DualSense 解析轴、扳机、肩键", () =>
     {
         var report = new byte[64]; report[0] = 1; report[1] = 255; report[2] = 0; report[3] = 128; report[4] = 128; report[5] = 255; report[6] = 64; report[9] = 3;
@@ -192,7 +435,7 @@ var tests = new (string Name, Action Run)[]
         var d = new FakeDesktop(); var e = new InputEngine(d, new()); e.Tick(State(lt: 1), [], 0, 0.016); e.Tick(State(lt: 1), [], 900, 0.016); e.Tick(default, [], 1000, 0.016); Equal(0, d.Clicks.Count);
         e.Tick(State(lt: 1), [], 1100, 0.016); e.Tick(default, [], 1200, 0.016); Equal(false, d.Clicks.Single());
     }),
-    ("暂停重置丢弃未完成手势", () =>
+    ("重置时丢弃未完成手势", () =>
     {
         var (d, e) = Engine(); e.Tick(State(lt: 1), [], 10, 0.016); e.Reset(); e.Tick(default, [], 1000, 0.016); Equal(0, d.Clicks.Count);
     }),
@@ -267,6 +510,95 @@ var tests = new (string Name, Action Run)[]
     {
         var (d, e) = Engine(new Settings { SnapEnabled = false }); e.Tick(State(lx: 1), [T("far", 200, 0)], 10, 0.016); True(d.Cursor.X > 0 && d.Cursor.X < 30);
     }),
+    ("旧配置默认启用两种惯性，独立修改后可保存", () =>
+    {
+        var settings = JsonSerializer.Deserialize<Settings>("{}")!;
+        var model = new SettingsViewModel(settings);
+        True(model.CursorInertia && model.ScrollInertia);
+        var changes = new List<string>();
+        model.SettingChanged += changes.Add;
+        model.ScrollInertia = false;
+        True(model.CursorInertia && !model.ScrollInertia);
+        model.CursorInertia = false;
+        True(changes.SequenceEqual(["ScrollInertia", "CursorInertia"]));
+        var loaded = JsonSerializer.Deserialize<Settings>(JsonSerializer.Serialize(settings))!;
+        True(!loaded.CursorInertia && !loaded.ScrollInertia);
+    }),
+    ("惯性光标与滚动起步加速，松手滑行后完全停止", () =>
+    {
+        var (d, e) = Engine();
+        var held = State(lx: 1, ry: -1);
+        e.Tick(held, [], 16, 0.016);
+        var firstX = d.Cursor.X; var firstY = d.Vertical;
+        True(firstX > 0 && firstY > 0);
+        for (var i = 2; i <= 15; i++) e.Tick(held, [], i * 16, 0.016);
+        var x = d.Cursor.X; var y = d.Vertical;
+        e.Tick(held, [], 256, 0.016);
+        True(d.Cursor.X - x > firstX && d.Vertical - y > firstY);
+        x = d.Cursor.X; y = d.Vertical;
+        e.Tick(default, [], 272, 0.016);
+        True(d.Cursor.X > x && d.Vertical > y);
+        for (var i = 18; i <= 55; i++) e.Tick(default, [], i * 16, 0.016);
+        // Bound coast by the equivalent of 100 ms at full speed, independent of the configured rate.
+        True(d.Cursor.X - x < 50 && d.Vertical - y < Settings.DefaultScrollSpeed * 120 * 0.1);
+        x = d.Cursor.X; y = d.Vertical;
+        for (var i = 56; i <= 80; i++) e.Tick(default, [], i * 16, 0.016);
+        Near(x, d.Cursor.X); Equal(y, d.Vertical);
+    }),
+    ("惯性开关互相独立，关闭时立即停止余速", () =>
+    {
+        foreach (var cursor in new[] { false, true })
+        {
+            var settings = new Settings { CursorSpeed = 1000, ScrollSpeed = 10, CursorInertia = cursor, ScrollInertia = !cursor };
+            var (d, e) = Engine(settings);
+            e.Tick(State(lx: 1, rx: 1), [], 50, 0.05);
+            var x = d.Cursor.X; var scroll = d.Horizontal;
+            if (!cursor) Near(50, x); else Equal(60, scroll);
+            e.Tick(default, [], 66, 0.016);
+            Equal(cursor, d.Cursor.X > x); Equal(!cursor, d.Horizontal > scroll);
+            settings.CursorInertia = settings.ScrollInertia = false;
+            x = d.Cursor.X; scroll = d.Horizontal;
+            e.Tick(default, [], 82, 0.016);
+            Near(x, d.Cursor.X); Equal(scroll, d.Horizontal);
+        }
+    }),
+    ("惯性反向与滚动切轴立即响应，点击后不漂移", () =>
+    {
+        var (d, e) = Engine();
+        for (int i = 1; i <= 8; i++) e.Tick(State(lx: 1, ry: 1), [], i * 16, 0.016);
+        var x = d.Cursor.X; var y = d.Vertical;
+        e.Tick(State(lx: -1, rx: 1), [], 144, 0.016);
+        True(d.Cursor.X < x && d.Horizontal > 0); Equal(y, d.Vertical);
+        x = d.Cursor.X; var scroll = d.Horizontal;
+        e.Tick(State(buttons: GamepadButtons.South), [], 160, 0.016);
+        e.Tick(default, [], 176, 0.016);
+        Equal(false, d.Clicks.Single()); Near(x, d.Cursor.X); Equal(scroll, d.Horizontal);
+    }),
+    ("吸附接管自由移动时清除余速，断连重置不会继续滑行", () =>
+    {
+        var (d, e) = Engine();
+        e.Tick(State(lx: 1), [], 32, 0.032);
+        e.Tick(State(lx: 1), [T("snap", 75, 0)], 48, 0.016);
+        True(e.SnapVisual.Active);
+        e.Tick(default, [], 240, 0.016); e.Tick(default, [], 256, 0.016);
+        Near(75, d.Cursor.X);
+        e.Tick(State(lx: 1, ry: 1), [], 272, 0.016);
+        var x = d.Cursor.X; var scroll = d.Vertical;
+        e.Reset();
+        e.Tick(default, [], 288, 0.016); e.Tick(default, [], 304, 0.016);
+        Near(x, d.Cursor.X); Equal(scroll, d.Vertical);
+    }),
+    ("不同轮询间隔下的惯性位移一致", () =>
+    {
+        (double X, int Scroll) Simulate(int ms)
+        {
+            var (d, e) = Engine();
+            for (var t = ms; t <= 320; t += ms)
+                e.Tick(t <= 160 ? State(lx: 1, ry: -1) : default, [], t, ms / 1000.0);
+            return (d.Cursor.X, d.Vertical);
+        }
+        Equal(Simulate(8), Simulate(16));
+    }),
     ("右摇杆纵向优先锁轴", () => { var (d, e) = Engine(); e.Tick(State(rx: 0.3, ry: 1), [], 10, 0.016); True(d.Vertical < 0); Equal(0, d.Horizontal); }),
     ("右摇杆横向滚动", () => { var (d, e) = Engine(); e.Tick(State(rx: 1), [], 10, 0.016); True(d.Horizontal > 0); Equal(0, d.Vertical); }),
     ("反转滚动", () => { var (d, e) = Engine(new Settings { InvertScroll = true }); e.Tick(State(ry: 1), [], 10, 0.016); True(d.Vertical > 0); }),
@@ -297,7 +629,7 @@ var tests = new (string Name, Action Run)[]
     }),
     ("远距控件不直接吸走，自由移动靠近至边缘阈值内才磁吸捕获", () =>
     {
-        var (d, e) = Engine(new Settings { SnapRadius = 60, CursorSpeed = 1000 });
+        var (d, e) = Engine(new Settings { SnapRadius = 60, CursorSpeed = 1000, CursorInertia = false });
         Target[] targets = [T("far", 160, 0)]; // Left edge at x=150
         e.Tick(State(lx: 1), targets, 10, 0.05); // Moves +50 -> x=50 (edge dist 100 > 60)
         Near(50, d.Cursor.X); Equal("自由移动", e.LastAction);
@@ -370,6 +702,220 @@ var tests = new (string Name, Action Run)[]
             node => node.Children.FirstOrDefault(), NextNode)) { }
         True(leafPath is not null && leafPath.SequenceEqual([0, 1, 2]));
     }),
+    ("DualSense 面板键（叉/圆/方/三角）与系统键解析正确", () =>
+    {
+        var usb = new byte[64]; usb[0] = 1; usb[8] = 0x20 | 0x40; usb[9] = 0x10 | 0x40;
+        True(DualSenseReport.TryParse(usb, out var u));
+        True(u.IsPressed(GamepadButton.South) && u.IsPressed(GamepadButton.East) && !u.IsPressed(GamepadButton.West));
+        True(u.IsPressed(GamepadButton.Back) && u.IsPressed(GamepadButton.LeftStickPress));
+        var bt = new byte[78]; bt[0] = 0x31; bt[9] = 0x10 | 0x80; bt[10] = 0x20 | 0x80;
+        True(DualSenseReport.TryParse(bt, out var b));
+        True(b.IsPressed(GamepadButton.West) && b.IsPressed(GamepadButton.North) && b.IsPressed(GamepadButton.Start) && b.IsPressed(GamepadButton.RightStickPress));
+    }),
+    ("默认叉键（South）作为确定执行左键单击且按住不重复，滑行途中先落位", () =>
+    {
+        var (d, e) = Engine(); Target[] targets = [T("ok", 80, 0)];
+        e.Tick(State(lx: 1), targets, 10, 0.016); True(d.Cursor.X < 80);
+        e.Tick(State(buttons: GamepadButtons.South), targets, 20, 0.016);
+        Near(80, d.Cursor.X); Equal(1, d.Clicks.Count); Equal(false, d.Clicks[0]);
+        e.Tick(State(buttons: GamepadButtons.South), targets, 60, 0.016);
+        Equal(1, d.Clicks.Count); // Held confirm must not repeat
+    }),
+    ("默认 13.5 格每秒，纵横满推均为旧版的 1.5 倍，滑块上限 36", () =>
+    {
+        var settings = new Settings { ScrollInertia = false };
+        Near(13.5, settings.ScrollSpeed);
+        var (d, e) = Engine(settings);
+        for (var i = 1; i <= 20; i++) e.Tick(State(ry: -1), [], 50 * i, 0.05);
+        for (var i = 21; i <= 40; i++) e.Tick(State(rx: 1), [], 50 * i, 0.05);
+        Equal(1620, d.Vertical); Equal(1620, d.Horizontal);
+        settings.ScrollSpeed = 50; settings.Clamp(); Near(36, settings.ScrollSpeed);
+        settings.ScrollSpeed = double.NaN; settings.Clamp(); Near(13.5, settings.ScrollSpeed);
+    }),
+    ("手柄和界面切换吸附时均通知界面更新与保存，按住不重复", () =>
+    {
+        var settings = new Settings();
+        var model = new SettingsViewModel(settings);
+        var (_, engine) = Engine(settings);
+        engine.SnapToggled += model.NotifySnapEnabledChanged;
+        var updates = 0;
+        var saves = 0;
+        model.PropertyChanged += (_, args) => { if (args.PropertyName == nameof(model.SnapEnabled)) updates++; };
+        model.SettingChanged += name => { if (name == nameof(model.SnapEnabled)) saves++; };
+        for (var i = 1; i <= 3; i++) engine.Tick(State(buttons: GamepadButtons.North), [], i * 8, 0.008);
+        True(!model.SnapEnabled); Equal(1, updates); Equal(1, saves);
+        True(!Settings.FromJson(JsonSerializer.Serialize(settings)).SnapEnabled);
+        model.SnapEnabled = true;
+        True(settings.SnapEnabled); Equal(2, updates); Equal(2, saves);
+    }),
+    ("默认圈或 B 右键、三角或 Y 切换吸附，按住不重复", () =>
+    {
+        var settings = new Settings();
+        var (d, e) = Engine(settings);
+        for (var i = 1; i <= 5; i++) e.Tick(State(buttons: GamepadButtons.East), [], i * 8, 0.008);
+        Equal(true, d.Clicks.Single());
+        for (var i = 6; i <= 11; i++) e.Tick(State(buttons: GamepadButtons.North), [], i * 8, 0.008);
+        True(!settings.SnapEnabled);
+        e.Tick(default, [], 96, 0.008);
+        e.Tick(State(buttons: GamepadButtons.North), [], 104, 0.008);
+        True(settings.SnapEnabled);
+    }),
+    ("v0.6 默认升级并保留自定义键位，v0.7 显式解绑不被覆盖", () =>
+    {
+        var old = Settings.FromJson("""{"ScrollSpeed":9,"Bindings":{"RightClick":0,"ToggleSnap":0}}""");
+        Near(13.5, old.ScrollSpeed);
+        Equal(GamepadButton.East, old.Bindings.RightClick);
+        Equal(GamepadButton.North, old.Bindings.ToggleSnap);
+        Equal(GamepadButton.Start, old.Bindings.ShowWindow);
+        var custom = Settings.FromJson("""{"ScrollSpeed":12.5,"Bindings":{"Confirm":2,"TaskView":12,"RightClick":0,"ToggleSnap":3}}""");
+        Near(12.5, custom.ScrollSpeed);
+        Equal(GamepadButton.None, custom.Bindings.RightClick);
+        Equal(GamepadButton.West, custom.Bindings.ToggleSnap);
+        Equal(GamepadButton.None, custom.Bindings.ShowWindow);
+        var partial = Settings.FromJson("""{"Bindings":{"Confirm":2,"TaskView":4}}""");
+        Equal(GamepadButton.None, partial.Bindings.RightClick);
+        Equal(GamepadButton.None, partial.Bindings.ToggleSnap);
+        old.ScrollSpeed = 9;
+        old.Bindings.RightClick = old.Bindings.ToggleSnap = old.Bindings.ShowWindow = GamepadButton.None;
+        var saved = Settings.FromJson(JsonSerializer.Serialize(old));
+        Near(9, saved.ScrollSpeed);
+        Equal(GamepadButton.None, saved.Bindings.RightClick);
+        Equal(GamepadButton.None, saved.Bindings.ToggleSnap);
+        Equal(GamepadButton.None, saved.Bindings.ShowWindow);
+    }),
+    ("Menu 唤起按下沿生效，焦点和副屏全屏白名单独立拦截且不会延迟触发", () =>
+    {
+        var fullscreen = false; var checks = 0;
+        var shortcut = new WindowShortcut(() => { checks++; return fullscreen; });
+        var settings = new Settings { DisabledApps = ["game.exe"] };
+        var start = State(buttons: GamepadButtons.Start);
+        bool Open(ControllerState state, string app = "other") => shortcut.ShouldOpen(state, settings.Bindings.ShowWindow,
+            AppFilterPolicy.IsSnapDisabled(app, null, settings));
+        True(!Open(start)); True(!Open(default));
+        True(!Open(start, "GAME")); True(!Open(start)); Equal(0, checks);
+        fullscreen = AppFilterPolicy.CoversMonitor(new(-1920, -60, 1920, 1080), new(-1920, -60, 1920, 1080));
+        True(!Open(default)); True(!Open(start)); Equal(1, checks);
+        fullscreen = AppFilterPolicy.CoversMonitor(new(-1920, -60, 1920, 1040), new(-1920, -60, 1920, 1080));
+        True(!Open(start)); True(!Open(default)); True(Open(start)); True(!Open(start)); Equal(2, checks);
+        shortcut.Reset(); True(!Open(start));
+        var model = new SettingsViewModel(settings);
+        model.ShowWindowIndex = Array.IndexOf(SettingsViewModel.ButtonOptions, GamepadButton.Back);
+        True(!Open(default)); True(!Open(start)); True(Open(State(buttons: GamepadButtons.Back)));
+        model.ShowWindowIndex = 0;
+        True(!Open(default)); True(!Open(start));
+        model.ResetBindings(); Equal(GamepadButton.Start, settings.Bindings.ShowWindow);
+    }),
+    ("切入白名单立即停止旧窗口的吸附滑行", () =>
+    {
+        var (d, e) = Engine();
+        e.Tick(State(lx: 1), [T("first", 80, 0)], 10, 0.008);
+        True(e.SnapVisual.Active); var x = d.Cursor.X;
+        e.Tick(default, [], 30, 0.008, snapAllowed: false);
+        True(!e.SnapVisual.Active); Near(x, d.Cursor.X);
+    }),
+    ("自定义键位绑定与恢复默认生效", () =>
+    {
+        var settings = new Settings();
+        var vm = new SettingsViewModel(settings);
+        vm.ConfirmIndex = Array.IndexOf(SettingsViewModel.ButtonOptions, GamepadButton.East);
+        vm.RightClickIndex = Array.IndexOf(SettingsViewModel.ButtonOptions, GamepadButton.West);
+        vm.ToggleSnapIndex = Array.IndexOf(SettingsViewModel.ButtonOptions, GamepadButton.North);
+        var (d, e) = Engine(settings);
+        e.Tick(State(buttons: GamepadButtons.South), [], 10, 0.016); Equal(0, d.Clicks.Count);
+        e.Tick(State(buttons: GamepadButtons.East), [], 20, 0.016); Equal(false, d.Clicks.Single());
+        e.Tick(State(buttons: GamepadButtons.West), [], 30, 0.016); Equal(true, d.Clicks[1]);
+        e.Tick(State(buttons: GamepadButtons.North), [], 40, 0.016); True(!settings.SnapEnabled);
+        vm.ResetBindings();
+        Equal(GamepadButton.South, settings.Bindings.Confirm);
+        Equal(GamepadButton.East, settings.Bindings.RightClick);
+        Equal(GamepadButton.North, settings.Bindings.ToggleSnap);
+        Equal(GamepadButton.Start, settings.Bindings.ShowWindow);
+    }),
+    ("按压扳机并拨动左摇杆执行左键拖动，期间不触发右键或吸附，松开释放", () =>
+    {
+        var (d, e) = Engine(new Settings { SnapRadius = 80, CursorSpeed = 1000, LongPressMs = 480 });
+        Target[] targets = [T("nearby", 60, 0)];
+        e.Tick(State(lt: 1), targets, 10, 0.016); Equal(0, d.ButtonEvents.Count);
+        e.Tick(State(lx: 1, lt: 1), targets, 20, 0.02);
+        True(e.IsDragging); Equal("拖动中", e.LastAction);
+        Equal(1, d.ButtonEvents.Count); Equal((false, true), d.ButtonEvents[0]);
+        True(d.Cursor.X > 0 && d.Cursor.X < 40); // Free move, did not snap to (60, 0)
+        // Holding trigger past LongPressMs while dragging must not fire right click.
+        e.Tick(State(lx: 1, lt: 1), targets, 700, 0.02);
+        Equal(0, d.Clicks.Count);
+        // Releasing trigger ends drag with MouseUp and no extra LeftClick.
+        e.Tick(State(lx: 0, lt: 0), targets, 720, 0.02);
+        True(!e.IsDragging); Equal(0, d.Clicks.Count);
+        Equal(2, d.ButtonEvents.Count); Equal((false, false), d.ButtonEvents[1]);
+    }),
+    ("拖动过程中重置会自动释放左键防止卡死", () =>
+    {
+        var (d, e) = Engine();
+        e.Tick(State(lx: 1, rt: 1), [], 10, 0.016);
+        True(e.IsDragging); Equal((false, true), d.ButtonEvents.Single());
+        e.Reset();
+        True(!e.IsDragging); Equal(2, d.ButtonEvents.Count); Equal((false, false), d.ButtonEvents[1]);
+    }),
+    ("应用白名单与游戏目录正确识别并禁用吸附但保留自由移动", () =>
+    {
+        var settings = new Settings
+        {
+            DisabledApps = ["notepad.exe", @"D:\Tools\CustomApp.exe"],
+            GameFolders = [@"E:\MyGames"],
+            AutoDetectGameFolders = true
+        };
+        string[] detected = [@"D:\SteamLibrary\steamapps\common"];
+        True(AppFilterPolicy.IsSnapDisabled("Notepad", @"C:\Windows\System32\notepad.exe", settings, detected));
+        True(AppFilterPolicy.IsSnapDisabled("CustomApp", @"d:\tools\customapp.exe", settings, detected));
+        True(AppFilterPolicy.IsSnapDisabled("Game", @"E:\MyGames\ActionRPG\bin\Game.exe", settings, detected));
+        True(AppFilterPolicy.IsSnapDisabled("Game", @"D:\SteamLibrary\steamapps\common\Hades\Hades.exe", settings, detected));
+        // Prefix boundary check: E:\MyGamesTools must NOT match E:\MyGames!
+        True(!AppFilterPolicy.IsSnapDisabled("Tool", @"E:\MyGamesTools\Tool.exe", settings, detected));
+        settings.AutoDetectGameFolders = false;
+        True(!AppFilterPolicy.IsSnapDisabled("Game", @"D:\SteamLibrary\steamapps\common\Hades\Hades.exe", settings, detected));
+        // InputEngine with snapAllowed=false disables snapping but still free-moves and clicks.
+        var (d, e) = Engine(new Settings { SnapRadius = 100 });
+        e.Tick(State(lx: 1), [T("btn", 60, 0)], 10, 0.016, snapAllowed: false);
+        True(d.Cursor.X > 0 && d.Cursor.X < 30); Equal("自由移动", e.LastAction);
+    }),
+    ("仅在可吸附时查询，滑行停留跳过，反向与重新拨动立即查询", () =>
+    {
+        var (d, e) = Engine();
+        var queries = new List<Vec>();
+        IReadOnlyList<Target> Query(Vec origin, double radius)
+        {
+            queries.Add(origin);
+            Near(80, radius);
+            return [T("first", 80, 0), T("second", 160, 0)];
+        }
+        e.Tick(State(lx: 1), Query, 10, 0.008);
+        e.Tick(State(lx: 1), Query, 20, 0.008);
+        e.Tick(default, Query, 30, 0.008);
+        Equal(1, queries.Count);
+        e.Tick(State(lx: 1), Query, 40, 0.008);
+        Equal(2, queries.Count); Near(80, queries[1].X);
+        e.Tick(State(lx: 1), Query, 200, 0.008);
+        e.Tick(State(lx: 1), Query, 210, 0.008);
+        Equal(2, queries.Count); Near(160, d.Cursor.X);
+        e.Tick(State(lx: -1), Query, 220, 0.008);
+        Equal(3, queries.Count);
+        e.Tick(State(lx: 1, lt: 1), Query, 230, 0.008);
+        True(e.IsDragging); Equal(3, queries.Count);
+    }),
+    ("HID 批量包取最后一份有效报告并拒绝截断和异常长度", () =>
+    {
+        byte[] packet = [10, 0, 0, 0, 3, 0, 0, 0,
+            1, 128, 128, 128, 128, 0, 0, 0, 0, 0,
+            1, 255, 128, 128, 128, 0, 0, 0, 255, 0,
+            0, 128, 128, 128, 128, 0, 0, 0, 0, 0];
+        True(DualSenseReport.TryParseHidPacket(packet, out var state));
+        Near(1, state.Left.X); Near(1, state.LeftTrigger);
+        True(!DualSenseReport.TryParseHidPacket(packet.AsSpan(0, packet.Length - 1), out _));
+        packet[7] = 127;
+        True(!DualSenseReport.TryParseHidPacket(packet, out _));
+        packet[0] = 0;
+        True(!DualSenseReport.TryParseHidPacket(packet, out _));
+    }),
     ("无效配置归一化", () =>
     {
         var s = new Settings { DeadZone = 1, SnapRadius = -1, CursorSpeed = double.NaN, PreferredController = "bad" }; s.Clamp(); Near(0.45, s.DeadZone); Near(20, s.SnapRadius); Near(1050, s.CursorSpeed); Equal("Auto", s.PreferredController);
@@ -386,13 +932,22 @@ Console.WriteLine($"{tests.Length - failed}/{tests.Length} tests passed.");
 return failed == 0 ? 0 : 1;
 
 static Target T(string name, double x, double y) => new(name, name, new Box(x - 10, y - 10, 20, 20), 0);
+static Vec PadLanding(Target[] targets, Settings? settings = null, Vec? direction = null, Func<Vec, nint>? rootAt = null)
+{
+    var desktop = new FakeDesktop();
+    var engine = new InputEngine(desktop, settings ?? new(), rootAt);
+    engine.Tick(default, [], 0, 0.008);
+    engine.Tick(new ControllerState { DPad = direction ?? new Vec(1, 0) }, targets, 10, 0.008);
+    engine.Tick(default, [], 210, 0.008);
+    return desktop.Cursor;
+}
 static TestNode? NextNode(TestNode node)
 {
     if (node.Parent is null) return null;
     var index = node.Parent.Children.IndexOf(node) + 1;
     return index < node.Parent.Children.Count ? node.Parent.Children[index] : null;
 }
-static ControllerState State(double lx = 0, double ly = 0, double rx = 0, double ry = 0, double lt = 0, double rt = 0, bool lb = false, bool rb = false) => new(new(lx, ly), new(rx, ry), lt, rt, lb, rb);
+static ControllerState State(double lx = 0, double ly = 0, double rx = 0, double ry = 0, double lt = 0, double rt = 0, bool lb = false, bool rb = false, GamepadButtons buttons = GamepadButtons.None) => new(new(lx, ly), new(rx, ry), lt, rt, lb, rb, buttons);
 static (FakeDesktop, InputEngine) Engine(Settings? settings = null)
 {
     var d = new FakeDesktop(); var e = new InputEngine(d, settings ?? new()); e.Tick(default, [], 0, 0.016); return (d, e);
@@ -405,9 +960,11 @@ sealed class FakeDesktop : IDesktopInput
 {
     public Vec Cursor { get; private set; }
     public List<bool> Clicks { get; } = [];
+    public List<(bool Right, bool Down)> ButtonEvents { get; } = [];
     public int Vertical, Horizontal, TaskViews;
     public void Move(Vec position) => Cursor = position;
     public void Click(bool right) => Clicks.Add(right);
+    public void MouseButton(bool right, bool down) => ButtonEvents.Add((right, down));
     public void Scroll(int vertical, int horizontal) { Vertical += vertical; Horizontal += horizontal; }
     public void TaskView() => TaskViews++;
 }

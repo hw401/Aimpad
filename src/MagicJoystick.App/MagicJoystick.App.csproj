@@ -13,6 +13,7 @@
     <PublishTrimmed>false</PublishTrimmed>
     <ImplicitUsings>disable</ImplicitUsings>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>
     <AssemblyName>MagicJoystick</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
@@ -22,6 +23,8 @@
     <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.5.1" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.4654" PrivateAssets="all" />
+    <Content Include="Assets\AppIcon.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\AppIcon.png" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <!-- The unpackaged WinUI compiler copies these to bin but does not mark them for
        dotnet publish. Include compiled pages and the app's PRI in every published folder. -->

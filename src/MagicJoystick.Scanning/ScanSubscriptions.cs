@@ -31,6 +31,7 @@ public sealed class ScanSubscriptions : IDisposable
         AutomationEventSink.IsEnabledPropertyId,
         AutomationEventSink.IsOffscreenPropertyId
     ];
+    private static readonly int[] LayoutProperties = [AutomationEventSink.BoundingRectanglePropertyId, AutomationEventSink.IsOffscreenPropertyId];
 
     private readonly NativeAutomationEvents api;
     private readonly AutomationEventSink sink;
@@ -39,7 +40,7 @@ public sealed class ScanSubscriptions : IDisposable
     public bool Registered => hasStructure && hasProperty;
 
     public ScanSubscriptions(NativeAutomationEvents api, nint handle, Action<UiChangeEvent> signal, int? ownerProcessId = null,
-        Action<string>? progress = null)
+        Action<string>? progress = null, bool layoutOnly = false)
     {
         this.api = api;
         NativeWindows.GetWindowThreadProcessId(handle, out var pid);
@@ -51,11 +52,12 @@ public sealed class ScanSubscriptions : IDisposable
             cacheRequest = api.CreateEventCacheRequest(EventCachedProperties);
             structure = Marshal.GetComInterfaceForObject<AutomationEventSink, IStructureEventSink>(sink);
             property = Marshal.GetComInterfaceForObject<AutomationEventSink, IPropertyEventSink>(sink);
-            invoked = Marshal.GetComInterfaceForObject<AutomationEventSink, IAutomationEventSink>(sink);
             progress?.Invoke("AddStructureEvent");
             hasStructure = Attempt(() => api.AddStructure(element, structure, cacheRequest));
             progress?.Invoke("AddPropertyEvent");
-            hasProperty = Attempt(() => api.AddProperty(element, property, WatchedProperties, cacheRequest));
+            hasProperty = Attempt(() => api.AddProperty(element, property, layoutOnly ? LayoutProperties : WatchedProperties, cacheRequest));
+            if (layoutOnly) return;
+            invoked = Marshal.GetComInterfaceForObject<AutomationEventSink, IAutomationEventSink>(sink);
             progress?.Invoke("AddInvokeEvent");
             hasInvoke = Attempt(() => api.AddEvent(element, invoked, InvokePattern.InvokedEvent.Id, cacheRequest));
             progress?.Invoke("AddMenuEvent");

@@ -87,7 +87,8 @@ public sealed class ScanSession : IScanSession
         if (!NodeRetryPolicy.IsActionable(type is null, type == ControlType.Window, container, strongAction, hasValue, info.IsKeyboardFocusable, typical))
             return new(Rejection: NodeRejection.Type);
         var rect = info.BoundingRectangle;
-        if (info.IsOffscreen || !info.IsEnabled || rect.IsEmpty || !double.IsFinite(rect.X) || !double.IsFinite(rect.Y) ||
+        if (!info.IsEnabled) return new(Rejection: NodeRejection.Disabled);
+        if (info.IsOffscreen || rect.IsEmpty || !double.IsFinite(rect.X) || !double.IsFinite(rect.Y) ||
             !double.IsFinite(rect.Width) || !double.IsFinite(rect.Height) || rect.Width < 4 || rect.Height < 4)
             return new(Rejection: NodeRejection.Visibility);
         var box = new Box(rect.X, rect.Y, rect.Width, rect.Height);
@@ -96,5 +97,5 @@ public sealed class ScanSession : IScanSession
             box.X, box.Y, box.Width, box.Height, root.HitWindow), UnknownType: type is null, IsContainer: container);
     }
 
-    public RootScanSnapshot Capture(nint foreground) => session.Capture(foreground);
+    public RootScanSnapshot Capture(nint foreground, bool includeTargets = true) => session.Capture(foreground, includeTargets);
 }

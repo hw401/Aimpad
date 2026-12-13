@@ -10,9 +10,9 @@ try {
         [xml]$props = Get-Content -LiteralPath Directory.Build.props
         $Version = ($props.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1).Trim()
     }
-    if ([string]::IsNullOrWhiteSpace($Version)) { throw 'Version is not specified in Directory.Build.props or -Version.' }
+    if ($Version -notmatch '^\d+\.\d+(\.\d+){0,2}$') { throw 'Specify a numeric version such as 0.7 without a suffix.' }
     $publishDir = "artifacts/MagicJoystick-v$Version"
-    $zipPath = "artifacts/MagicJoystick-v$Version-win-x64.zip"
+    $zipPath = "$publishDir.zip"
 
     dotnet restore MagicJoystick.slnx --disable-parallel --nologo -m:1
     if ($LASTEXITCODE -ne 0) { throw 'Restore failed.' }
@@ -39,7 +39,9 @@ try {
         Move-Item -LiteralPath (Join-Path $publishDir 'smoke-test.json') -Destination artifacts/validation/smoke-test.json -Force
         Move-Item -LiteralPath (Join-Path $publishDir 'smoke-test.png') -Destination artifacts/validation/smoke-test.png -Force
         Move-Item -LiteralPath (Join-Path $publishDir 'smoke-settings.png') -Destination artifacts/validation/smoke-settings.png -Force
+        Move-Item -LiteralPath (Join-Path $publishDir 'smoke-app-settings.png') -Destination artifacts/validation/smoke-app-settings.png -Force
         Move-Item -LiteralPath (Join-Path $publishDir 'smoke-help.png') -Destination artifacts/validation/smoke-help.png -Force
+        Move-Item -LiteralPath (Join-Path $publishDir 'smoke-whitelist.png') -Destination artifacts/validation/smoke-whitelist.png -Force
         Move-Item -LiteralPath (Join-Path $publishDir 'smoke-trace.log') -Destination artifacts/validation/smoke-trace.log -Force
     }
     Compress-Archive -Path $publishDir -DestinationPath $zipPath -Force

@@ -10,7 +10,7 @@ internal static class Program
     private const int MaxIndexedNodesPerWindow = 4000;
     private static readonly object outputLock = new();
     private static void Write(UiaMessage message)
-    { lock (outputLock) { Console.WriteLine(JsonSerializer.Serialize(message)); Console.Out.Flush(); } }
+    { lock (outputLock) { Console.WriteLine(message.Serialize()); Console.Out.Flush(); } }
 
     [MTAThread]
     private static void Main(string[] args)
@@ -45,7 +45,10 @@ internal static class Program
             {
                 Progress("RemoveEvents"); existing?.Dispose(); api ??= new();
                 var handle = request.Handle;
-                subscriptions[handle] = new(api, (nint)handle, change => Write(new("event", Handle: handle, Reason: change.Reason, Change: change)), request.OwnerProcessId, Progress);
+                var taskbar = request.Scope == ScanScope.Taskbar;
+                subscriptions[handle] = new(api, (nint)handle, change => Write(taskbar
+                    ? new("event", Handle: handle, Reason: ScanRefreshReason.TaskbarLayout)
+                    : new("event", Handle: handle, Reason: change.Reason, Change: change)), request.OwnerProcessId, Progress, taskbar);
             }
             return subscriptions[request.Handle].Registered;
         }
@@ -103,14 +106,17 @@ internal static class Program
                         }
                         else
                         {
-                            nodeIndex[request.Handle] = new(StringComparer.Ordinal);
+                            // Desktop and taskbar only receive full refreshes. They never resolve subtrees.
+                            var indexSubtrees = !ScanPolicy.IsShellScope(root.Scope);
+                            if (indexSubtrees) nodeIndex[request.Handle] = new(StringComparer.Ordinal);
+                            else nodeIndex.Remove(request.Handle);
                             sessions[request.Handle] = new ScanSession(root, request.VerifyOcclusion, recovery: request.Recovery, nodeProgress: NodeChanged,
-                                onNodeResolved: (id, element) => IndexNode(request.Handle, id, element));
+                                onNodeResolved: indexSubtrees ? (id, element) => IndexNode(request.Handle, id, element) : null);
                         }
                         break;
                     case "advance":
                         var session = sessions[request.Handle]; session.Advance(40);
-                        var scan = WireScan.From(session.Capture((nint)request.Foreground));
+                        var scan = WireScan.Capture(session, (nint)request.Foreground);
                         if (session.Complete) sessions.Remove(request.Handle);
                         response = response with { Scan = scan };
                         break;

@@ -19,6 +19,26 @@ public sealed record ScanSnapshot(RootScanSnapshot[] Roots, long Created, nint F
     public IEnumerable<Target> UsableTargets(nint foreground, long now, bool desktopHasFocus) => Roots
         .Where(root => ScanPolicy.IsUsable(root.Root.Scope, root.Foreground, foreground, desktopHasFocus))
         .SelectMany(root => root.Candidates(now));
+
+    public void CollectNearby(nint foreground, bool desktopHasFocus, Vec origin, double radius,
+        Func<Vec, nint> rootAt, List<Target> result)
+    {
+        result.Clear();
+        var left = origin.X - radius;
+        var right = origin.X + radius;
+        var top = origin.Y - radius;
+        var bottom = origin.Y + radius;
+        foreach (var root in Roots)
+        {
+            if (!ScanPolicy.IsUsable(root.Root.Scope, root.Foreground, foreground, desktopHasFocus)) continue;
+            foreach (var target in root.Targets)
+            {
+                var box = target.Bounds;
+                if (box.X > right || box.Y > bottom || box.X + box.Width < left || box.Y + box.Height < top) continue;
+                if (box.EdgeDistance(origin) <= radius && rootAt(box.Center) == target.Window) result.Add(target);
+            }
+        }
+    }
 }
 
 public sealed record ScannerDiagnostics(long StructureEvents, long PropertyEvents, long FocusEvents,
@@ -28,7 +48,7 @@ public sealed record ScannerDiagnostics(long StructureEvents, long PropertyEvent
     bool LifecycleHookRegistered, int AppWorkerThreadId, int ShellWorkerThreadId,
     long NodeFailures, long NodeRetries, long NodeSkips, long TransportFailures, long EmptyScans, long FocusQueries,
     int AppHostProcessId, int ShellHostProcessId, int FocusHostProcessId, ScanFailureDiagnostic? LastFailure,
-    long LeafPatches = 0, long SubtreeScanPasses = 0);
+    long LeafPatches = 0, long SubtreeScanPasses = 0, long SupersededScans = 0, long TaskbarChanges = 0);
 
 public sealed record ScannerTestOptions(Func<nint> Foreground, Func<bool, nint, nint, ScanRoot[]> Roots,
     Func<ScanRoot, int, string> Behavior, int TimeoutMs = 1500, Action<ScanFailureDiagnostic>? FailureReported = null,
@@ -42,8 +62,9 @@ public sealed class TargetScanner : IDisposable
     {
         internal readonly ScanRoot Root = root;
         internal RootScanSnapshot? Published;
-        internal CachedTarget[] Committed = Array.Empty<CachedTarget>();
-        internal bool HasCommitted;
+        internal CachedTarget[] Committed { get; private set; } = [];
+        internal Target[] CommittedTargets { get; private set; } = [];
+        internal bool HasCommitted { get; private set; }
         internal string? RootRuntimeId;
         internal NodeRecovery Recovery = NodeRecovery.Empty();
         internal readonly Queue<string> DirtySubtrees = new();
@@ -53,11 +74,48 @@ public sealed class TargetScanner : IDisposable
         internal bool Dirty = true, Active, RemoteStarted, EventsSubscribed;
         internal int RemoteGeneration, WatchGeneration, WatchAttempts, SetupFailures, Starts;
         internal long Cycle, RetryAt, WatchRetryAt;
+        internal long Revision, ScanRevision, ScanStarted;
+        internal readonly TaskbarLayoutCheck? Layout = root.Scope == ScanScope.Taskbar ? new() : null;
+        internal bool Probe, SuppressTargets;
+        private HashSet<string>? disabledChecks;
+        private long checkDisabledAt;
 
-        internal Target[] CommittedTargets => NestedTargetFilter.Filter(Committed);
-
-        internal void QueueFullScan()
+        internal bool HasTarget(string id)
         {
+            foreach (var entry in Committed)
+                if (entry.RuntimeId == id) return true;
+            return false;
+        }
+
+        // Some providers omit IsEnabled=true after a brief disable. Verify only
+        // controls we actually lost, once, without polling permanently disabled UI.
+        internal void CheckDisabledLater(string id)
+        {
+            disabledChecks ??= new(StringComparer.Ordinal);
+            if (disabledChecks.Count == 0) checkDisabledAt = Environment.TickCount64 + 250;
+            if (disabledChecks.Count <= MaxCoalescedSubtrees) disabledChecks.Add(id);
+        }
+
+        internal void RecheckDisabled(long now)
+        {
+            if (Active || disabledChecks is not { Count: > 0 } || now < checkDisabledAt) return;
+            if (disabledChecks.Count > MaxCoalescedSubtrees) QueueFullScan();
+            else
+                foreach (var id in disabledChecks)
+                    if (!HasTarget(id)) QueueSubtreeScan(id);
+            disabledChecks.Clear();
+        }
+
+        internal void Commit(CachedTarget[] entries)
+        {
+            CommittedTargets = NestedTargetFilter.Filter(entries);
+            Committed = entries;
+            HasCommitted = true;
+        }
+
+        internal void QueueFullScan(bool invalidate = true)
+        {
+            if (invalidate) Revision++;
             Dirty = true;
             DirtySubtrees.Clear();
             DirtySubtreeSet.Clear();
@@ -65,9 +123,23 @@ public sealed class TargetScanner : IDisposable
 
         internal void QueueSubtreeScan(string subtreeId)
         {
+            Revision++;
             if (Dirty) return;
             if (DirtySubtreeSet.Add(subtreeId)) DirtySubtrees.Enqueue(subtreeId);
             if (DirtySubtrees.Count > MaxCoalescedSubtrees) QueueFullScan();
+        }
+
+        internal void DiscardScan()
+        {
+            // A superseded full scan can contain unrelated work. Repeat the original
+            // scope even when the only newer change was an in-place property patch.
+            if (ActiveSubtreeId is { } id) QueueSubtreeScan(id);
+            else QueueFullScan();
+            Active = RemoteStarted = false;
+            ActiveSubtreeId = null;
+            ActiveSubtreeAncestors = null;
+            Recovery = NodeRecovery.Empty();
+            if (!HasCommitted) Published = null;
         }
 
         internal string[] FindBaseAncestors(string subtreeId)
@@ -92,7 +164,9 @@ public sealed class TargetScanner : IDisposable
     private readonly ApplicationWindowMonitor? windowMonitor;
     private readonly AutoResetEvent wake = new(false);
     private readonly ScanRefreshGate refresh = new();
-    private readonly ConcurrentDictionary<nint, byte> dirtyRoots = new();
+    private readonly ConcurrentDictionary<nint, byte> dirtyTaskbars = new();
+    private nint probeHandle;
+    private long nextProximityCheck, supersededScans, taskbarChanges;
     private readonly ConcurrentQueue<(nint Handle, UiChangeEvent Change)> pendingChanges = new();
     private readonly ConcurrentQueue<UiaMessage> nodeEvents = new();
     private readonly Dictionary<nint, RootState> states = new();
@@ -104,6 +178,7 @@ public sealed class TargetScanner : IDisposable
     private long appScanPasses, desktopScanPasses, taskbarScanPasses, windowLifecycleEvents;
     private long nodeFailures, nodeRetries, nodeSkips, transportFailures, emptyScans, focusQueries, leafPatches, subtreeScanPasses;
     private int subscribedRoots;
+    private int publishedPending = -1;
     private string lastReason = "Startup";
     private ScanFailureDiagnostic? lastFailure;
     private ScanSnapshot ownSnapshot = new(Array.Empty<RootScanSnapshot>(), 0, 0, "App · 等待控件扫描");
@@ -130,7 +205,9 @@ public sealed class TargetScanner : IDisposable
                 Interlocked.Read(ref emptyScans) + (shell?.EmptyScans ?? 0), Interlocked.Read(ref focusQueries),
                 shellOnly ? 0 : host.ProcessId, shell?.ShellHostProcessId ?? (shellOnly ? host.ProcessId : 0),
                 focusHost?.ProcessId ?? 0, latest,
-                Interlocked.Read(ref leafPatches), Interlocked.Read(ref subtreeScanPasses));
+                Interlocked.Read(ref leafPatches), Interlocked.Read(ref subtreeScanPasses),
+                Interlocked.Read(ref supersededScans) + (shell?.SupersededScans ?? 0),
+                shell?.TaskbarChanges ?? Interlocked.Read(ref taskbarChanges));
         }
     }
 
@@ -139,9 +216,13 @@ public sealed class TargetScanner : IDisposable
     private TargetScanner(bool shellOnly, Action<ScanScope>? beforeScan, ScannerTestOptions? test)
     {
         this.shellOnly = shellOnly; this.beforeScan = beforeScan; this.test = test;
-        // Traversal hosts have no subscriptions. Killing a blocked node cannot
-        // remove global focus tracking or App structure/property subscriptions.
-        host = new(true, message => nodeEvents.Enqueue(message), test is not null);
+        // Shell layout notifications stay in the Shell host. App focus and
+        // property subscriptions survive a traversal host restart.
+        host = new(true, message =>
+        {
+            if (message.Reason == ScanRefreshReason.TaskbarLayout) InvalidateTaskbar((nint)message.Handle);
+            else nodeEvents.Enqueue(message);
+        }, test is not null);
         if (!shellOnly)
         {
             focusHost = new(false, message =>
@@ -155,7 +236,8 @@ public sealed class TargetScanner : IDisposable
         worker = new Thread(Work) { IsBackground = true, Name = shellOnly ? "Desktop/taskbar coordinator" : "App scan coordinator" };
         refresh.Signal(ScanRefreshReason.Startup); worker.Start();
         if (!shellOnly && test is null) windowMonitor = new(() =>
-        { Interlocked.Increment(ref windowLifecycleEvents); RequestRefresh(ScanRefreshReason.WindowLifecycle); });
+        { Interlocked.Increment(ref windowLifecycleEvents); RequestRefresh(ScanRefreshReason.WindowLifecycle); },
+            () => shellScanner!.InvalidateTaskbar(0));
     }
 
     private nint Foreground() => test?.Foreground() ?? NativeWindows.GetForegroundWindow();
@@ -172,9 +254,43 @@ public sealed class TargetScanner : IDisposable
     public void RequestRefresh(ScanRefreshReason reason = ScanRefreshReason.Explicit)
     {
         if (stop || shellOnly && !ScanPolicy.ShouldRefreshShell(reason)) return;
-        if (!shellOnly && ScanPolicy.ShouldRefreshShell(reason)) shellScanner?.RequestRefresh(reason);
+        if (!shellOnly && ScanPolicy.ShouldRefreshShell(reason))
+        {
+            shellScanner!.RequestRefresh(reason);
+            reason &= ~(ScanRefreshReason.TaskbarLayout | ScanRefreshReason.TaskbarProbe);
+            if (reason == ScanRefreshReason.None) return;
+        }
+        if (shellOnly && (reason & (ScanRefreshReason.WindowLifecycle | ScanRefreshReason.TaskbarLayout)) != 0)
+        {
+            InvalidateTaskbar(0, reason);
+            return;
+        }
         if ((reason & ScanRefreshReason.Input) != 0) Interlocked.Increment(ref inputRequests);
-        dirtyRoots[0] = 0; Signal(reason);
+        Signal(reason);
+    }
+
+    private void InvalidateTaskbar(nint handle, ScanRefreshReason reason = ScanRefreshReason.TaskbarLayout)
+    {
+        if (stop) return;
+        dirtyTaskbars[handle] = 0;
+        Interlocked.Increment(ref taskbarChanges);
+        Signal(reason | ScanRefreshReason.TaskbarLayout);
+    }
+
+    // Called only during actual snap searches. No UIA calls on the input thread.
+    public void CheckNearbyTaskbar(Vec origin, double radius)
+    {
+        var now = Environment.TickCount64;
+        if (shellScanner is null || stop || now < nextProximityCheck) return;
+        nextProximityCheck = now + 150;
+        foreach (var root in shellScanner.Snapshot.Roots)
+        {
+            if (root.Root.Scope != ScanScope.Taskbar || now - root.Updated < 2500 ||
+                !NativeWindows.NearWindow(root.Root.Handle, origin, radius)) continue;
+            Interlocked.Exchange(ref shellScanner.probeHandle, root.Root.Handle);
+            shellScanner.Signal(ScanRefreshReason.TaskbarProbe);
+            break;
+        }
     }
 
     public void NotifyChange(nint handle, UiChangeEvent change) => RootChanged(handle, change);
@@ -205,6 +321,9 @@ public sealed class TargetScanner : IDisposable
     {
         var previous = state.Recovery.Failures.GetValueOrDefault(node.Key);
         state.Recovery.Apply(node);
+        if (!shellOnly && state.HasCommitted && node.Read is { Rejection: NodeRejection.Disabled, RuntimeId: { } id } &&
+            state.HasTarget(id))
+            state.CheckDisabledLater(id);
         if (!node.Failed || node.Attempt <= previous) return;
         Interlocked.Increment(ref nodeFailures);
         if (previous == 0) Interlocked.Increment(ref nodeRetries);
@@ -269,8 +388,8 @@ public sealed class TargetScanner : IDisposable
                 return false;
             }
             var index = Array.FindIndex(state.Committed, entry => entry.RuntimeId == id);
-            var hasDescendants = state.Committed.Any(entry => entry.RuntimeId != id && entry.Ancestors.Contains(id));
-            if (change.PropertyId == AutomationEventSink.BoundingRectanglePropertyId && hasDescendants)
+            if (change.PropertyId == AutomationEventSink.BoundingRectanglePropertyId &&
+                state.Committed.Any(entry => entry.RuntimeId != id && entry.Ancestors.Contains(id)))
             {
                 state.QueueSubtreeScan(id);
                 return false;
@@ -284,6 +403,7 @@ public sealed class TargetScanner : IDisposable
             {
                 if (invalidVisibility || invalidRect)
                 {
+                    if (change.IsEnabled == false) state.CheckDisabledLater(id);
                     var kept = state.Committed.Where(entry => entry.RuntimeId != id && !entry.Ancestors.Contains(id)).ToArray();
                     CommitPatched(state, kept, foreground);
                     return true;
@@ -297,6 +417,7 @@ public sealed class TargetScanner : IDisposable
                     return true;
                 }
                 var newName = !string.IsNullOrWhiteSpace(change.Name) ? change.Name : existing.Target.Name;
+                if (newName == existing.Target.Name && newBox == existing.Target.Bounds) return false;
                 var updated = existing with { Target = existing.Target with { Name = newName, Bounds = newBox } };
                 var next = (CachedTarget[])state.Committed.Clone();
                 next[index] = updated;
@@ -320,7 +441,8 @@ public sealed class TargetScanner : IDisposable
 
     private void CommitPatched(RootState state, CachedTarget[] entries, nint foreground)
     {
-        state.Committed = entries;
+        state.Revision++;
+        state.Commit(entries);
         Interlocked.Increment(ref leafPatches);
         if (state.Published is not null)
         {
@@ -335,11 +457,61 @@ public sealed class TargetScanner : IDisposable
         }
     }
 
+    private void ApplyRefresh(ScanRefreshReason reasons, long now)
+    {
+        var layout = (reasons & ScanRefreshReason.TaskbarLayout) != 0;
+        var allTaskbars = layout && dirtyTaskbars.TryRemove(0, out _);
+        var probe = (reasons & ScanRefreshReason.TaskbarProbe) != 0 ? Interlocked.Exchange(ref probeHandle, 0) : 0;
+        foreach (var state in states.Values)
+        {
+            if (state.Layout is { } check)
+            {
+                if (layout && (dirtyTaskbars.TryRemove(state.Root.Handle, out _) || allTaskbars))
+                {
+                    check.Start(now);
+                    state.Probe = false;
+                    state.WatchAttempts = 0;
+                    state.SuppressTargets = true;
+                    if (state.Published is { } previous) state.Published = previous with { Targets = [], Entries = [], Complete = false };
+                    state.QueueFullScan();
+                }
+                else if (!state.Active && !state.Dirty && (check.NextAt <= now ||
+                    (reasons & ScanRefreshReason.TaskbarProbe) != 0 && (probe == 0 || probe == state.Root.Handle) && !check.Checking))
+                {
+                    state.Probe = !check.Checking;
+                    check.SampleStarted();
+                    state.QueueFullScan();
+                }
+                continue;
+            }
+            // A focus/input hint requests another pass but does not itself
+            // invalidate data. Repeated hints must not starve long App scans.
+            if ((reasons & (ScanRefreshReason.Startup | ScanRefreshReason.WindowLifecycle | ScanRefreshReason.Input |
+                ScanRefreshReason.Explicit | ScanRefreshReason.Foreground | ScanRefreshReason.Focus)) != 0)
+                state.QueueFullScan(invalidate: (reasons & ScanRefreshReason.Explicit) != 0);
+            if ((reasons & (ScanRefreshReason.Input | ScanRefreshReason.Explicit | ScanRefreshReason.Foreground)) != 0)
+                state.WatchAttempts = 0;
+        }
+        if (layout)
+            foreach (var handle in dirtyTaskbars.Keys)
+                if (handle != 0 && !states.ContainsKey(handle)) dirtyTaskbars.TryRemove(handle, out _);
+    }
+
+    private bool DiscardIfSuperseded(RootState state)
+    {
+        if (state.ScanRevision == state.Revision &&
+            (state.Layout is null || !dirtyTaskbars.ContainsKey(0) && !dirtyTaskbars.ContainsKey(state.Root.Handle)) &&
+            (shellOnly || (refresh.Pending & ScanRefreshReason.Explicit) == 0)) return false;
+        state.DiscardScan();
+        Interlocked.Increment(ref supersededScans);
+        return true;
+    }
+
     private void Work()
     {
         nint foreground = 0, attention = 0;
         var focusPending = !shellOnly; var focusAttempts = 0;
-        long focusRetryAt = 0, shellFollowUpAt = 0;
+        long focusRetryAt = 0;
         try
         {
             while (!stop)
@@ -353,9 +525,6 @@ public sealed class TargetScanner : IDisposable
                     if (changed) { host.Stop(); attention = 0; focusPending = true; focusAttempts = 0; }
                     foreground = current;
                     var reasons = refresh.Consume(now);
-                    if (shellOnly && (reasons & ScanRefreshReason.WindowLifecycle) != 0) shellFollowUpAt = now + 500;
-                    else if (shellOnly && shellFollowUpAt != 0 && now >= shellFollowUpAt)
-                    { shellFollowUpAt = 0; dirtyRoots[0] = 0; reasons |= ScanRefreshReason.WindowLifecycle; }
                     if (reasons != ScanRefreshReason.None)
                     {
                         Interlocked.Increment(ref refreshBatches); Volatile.Write(ref lastReason, reasons.ToString());
@@ -363,18 +532,8 @@ public sealed class TargetScanner : IDisposable
                     }
                     if (changed || states.Count == 0 || shellOnly && ScanPolicy.ShouldRefreshShell(reasons)) SynchronizeRoots(Roots(foreground, attention), foreground);
                     if (DrainChanges(foreground)) Publish(foreground);
-                    if (reasons != ScanRefreshReason.None)
-                    {
-                        var all = dirtyRoots.TryRemove(0, out _);
-                        foreach (var state in states.Values)
-                        {
-                            if (all || dirtyRoots.TryRemove(state.Root.Handle, out _)) state.QueueFullScan();
-                            if ((reasons & (ScanRefreshReason.Input | ScanRefreshReason.Explicit | ScanRefreshReason.Foreground)) != 0)
-                                state.WatchAttempts = 0;
-                        }
-                        foreach (var obsolete in dirtyRoots.Keys)
-                            if (!states.ContainsKey(obsolete)) dirtyRoots.TryRemove(obsolete, out _);
-                    }
+                    if (shellOnly || reasons != ScanRefreshReason.None) ApplyRefresh(reasons, now);
+                    if (shellOnly && (reasons & ScanRefreshReason.TaskbarLayout) != 0) Publish(foreground);
                     // Discovery is event-driven and independent of every scan state.
                     if (!shellOnly && focusPending && now >= focusRetryAt)
                     {
@@ -392,23 +551,32 @@ public sealed class TargetScanner : IDisposable
                             ReportInfrastructure(null, ex, "focus", foreground);
                         }
                     }
-                    foreach (var state in states.Values.ToArray())
+                    foreach (var state in states.Values)
                     {
                         if (stop || !shellOnly && Foreground() != foreground) break;
                         now = Environment.TickCount64;
-                        if (!shellOnly && state.WatchAttempts < 2 && now >= state.WatchRetryAt &&
-                            (!state.EventsSubscribed || state.WatchGeneration != focusHost!.Generation))
+                        state.RecheckDisabled(now);
+                        var watcher = shellOnly ? host : focusHost!;
+                        // ElementFromHandle during event registration can stall even when
+                        // traversal works. Publish the first taskbar first and bound retries.
+                        var canWatch = !shellOnly || state.Layout is not null && state.HasCommitted && !state.Active && !state.Dirty;
+                        if (canWatch && state.WatchAttempts < 2 && now >= state.WatchRetryAt && !WatchActive(state))
                         {
                             state.WatchAttempts++;
                             try
                             {
-                                state.EventsSubscribed = Send(focusHost!, new(0, "watch", Handle: state.Root.Handle, OwnerProcessId: Environment.ProcessId), foreground).EventsSubscribed;
-                                state.WatchGeneration = focusHost!.Generation;
+                                state.EventsSubscribed = Send(watcher, new(0, "watch", Handle: state.Root.Handle,
+                                    Scope: state.Root.Scope, OwnerProcessId: Environment.ProcessId), foreground,
+                                    shellOnly ? 400 : null).EventsSubscribed;
+                                state.WatchGeneration = watcher.Generation;
+                                if (state.EventsSubscribed) state.WatchAttempts = 0;
                             }
                             catch (Exception ex) when (ex is UiaNoResponseException or UiaRemoteException)
                             { state.EventsSubscribed = false; ReportInfrastructure(state, ex, "watch", foreground); }
                             state.WatchRetryAt = Environment.TickCount64 + NodeRetryPolicy.RecoveryDelayMs;
                         }
+                        if (state.Active && DiscardIfSuperseded(state)) continue;
+                        if (state.Layout is not null && (dirtyTaskbars.ContainsKey(0) || dirtyTaskbars.ContainsKey(state.Root.Handle))) continue;
                         if (!state.Active && (state.Dirty || state.DirtySubtrees.Count > 0))
                         {
                             if (state.Dirty)
@@ -427,6 +595,7 @@ public sealed class TargetScanner : IDisposable
                                 state.ActiveSubtreeAncestors = state.FindBaseAncestors(subtreeId);
                             }
                             state.Active = true; state.RemoteStarted = false; state.SetupFailures = 0;
+                            state.ScanRevision = state.Revision; state.ScanStarted = Environment.TickCount64;
                             state.Recovery = NodeRecovery.Empty(); state.Cycle = ++nextCycle; state.Starts++;
                             beforeScan?.Invoke(state.Root.Scope);
                         }
@@ -458,43 +627,44 @@ public sealed class TargetScanner : IDisposable
                             var scan = Send(host, new(0, "advance", Handle: state.Root.Handle, Foreground: foreground, Cycle: state.Cycle), foreground).Scan
                                 ?? throw new UiaRemoteException("Missing scan snapshot", "advance", null);
                             DrainNodes();
-                            var snapshotFromScan = scan.ToSnapshot(state.Root, foreground) with { EventsSubscribed = WatchActive(state) };
+                            // The provider can take a full slice to reply. Apply any patches
+                            // received in that interval before accepting even a partial result.
+                            if (DrainChanges(foreground)) Publish(foreground);
+                            if (DiscardIfSuperseded(state)) continue;
                             if (scan.Complete)
                             {
+                                var entries = scan.GetEntries(state.Recovery);
                                 state.Active = false; state.RemoteStarted = false;
+                                state.Recovery = NodeRecovery.Empty();
                                 if (state.ActiveSubtreeId is { } subtreeId)
                                 {
                                     var merged = state.Committed
                                         .Where(entry => entry.RuntimeId != subtreeId && !entry.Ancestors.Contains(subtreeId))
-                                        .Concat(snapshotFromScan.Entries)
+                                        .Concat(entries)
                                         .DistinctBy(entry => entry.Target.Bounds)
                                         .ToArray();
-                                    state.Committed = merged;
+                                    state.Commit(merged);
                                     state.ActiveSubtreeId = null;
                                     state.ActiveSubtreeAncestors = null;
-                                    state.Published = snapshotFromScan with { Targets = state.CommittedTargets, Entries = state.Committed };
                                     Interlocked.Increment(ref subtreeScanPasses);
                                 }
                                 else
                                 {
-                                    state.Committed = snapshotFromScan.Entries;
-                                    state.HasCommitted = true;
-                                    if (snapshotFromScan.RootRuntimeId is not null) state.RootRuntimeId = snapshotFromScan.RootRuntimeId;
-                                    state.Published = snapshotFromScan with { Targets = state.CommittedTargets, Entries = state.Committed };
-                                    if (scan.Targets.Length == 0) Interlocked.Increment(ref emptyScans);
+                                    state.Layout?.Completed(state.ScanStarted, Environment.TickCount64, state.Committed, entries, state.Probe);
+                                    state.Probe = state.SuppressTargets = false;
+                                    state.Commit(entries);
+                                    if (scan.RootRuntimeId is not null) state.RootRuntimeId = scan.RootRuntimeId;
+                                    if (entries.Length == 0) Interlocked.Increment(ref emptyScans);
                                     if ((state.Root.Scope & ScanScope.Desktop) != 0) Interlocked.Increment(ref desktopScanPasses);
                                     else if ((state.Root.Scope & ScanScope.Taskbar) != 0) Interlocked.Increment(ref taskbarScanPasses);
                                     else Interlocked.Increment(ref appScanPasses);
                                 }
                             }
-                            else
-                            {
-                                // Double-buffering: keep serving the previous complete buffer until the new scan finishes.
-                                // Only cold-start windows with no committed buffer yet expose partial incremental targets.
-                                state.Published = state.HasCommitted
-                                    ? snapshotFromScan with { Targets = state.CommittedTargets, Entries = state.Committed }
-                                    : snapshotFromScan with { Targets = NestedTargetFilter.Filter(snapshotFromScan.Entries) };
-                            }
+                            // Cold scans expose partial data. Rescans reuse the last filtered buffer until commit.
+                            if (state.SuppressTargets) continue;
+                            var visible = state.HasCommitted ? state.Committed : scan.GetEntries(state.Recovery);
+                            var targets = state.HasCommitted ? state.CommittedTargets : NestedTargetFilter.Filter(visible);
+                            state.Published = scan.ToSnapshot(state.Root, foreground, visible, targets) with { EventsSubscribed = WatchActive(state) };
                         }
                         catch (UiaNoResponseException ex)
                         {
@@ -517,16 +687,25 @@ public sealed class TargetScanner : IDisposable
                 catch (OperationCanceledException) { }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
+                    publishedPending = -1;
                     Volatile.Write(ref ownSnapshot, ownSnapshot with { Status = "扫描调度错误 · " + ex.GetType().Name }); PublishCombined();
                 }
-                var pending = states.Values.Any(state => state.Active || state.Dirty || state.DirtySubtrees.Count > 0 || !shellOnly && state.WatchAttempts < 2 && !WatchActive(state)) || focusPending;
-                wake.WaitOne(pending ? 20 : shellOnly && shellFollowUpAt == 0 ? Timeout.Infinite : 100);
+                var pending = states.Values.Any(state => state.Active || state.Dirty || state.DirtySubtrees.Count > 0 ||
+                    (!shellOnly || state.Layout is not null && state.HasCommitted) && state.WatchAttempts < 2 && !WatchActive(state)) || focusPending;
+                var wait = pending ? 20 : shellOnly ? int.MaxValue : 100;
+                var timestamp = Environment.TickCount64;
+                var gateWait = refresh.WaitMs(timestamp);
+                if (gateWait != Timeout.Infinite) wait = Math.Min(wait, gateWait);
+                if (shellOnly)
+                    foreach (var state in states.Values)
+                        if (state.Layout?.NextAt is { } due) wait = (int)Math.Clamp(due - timestamp, 0, wait);
+                wake.WaitOne(wait == int.MaxValue ? Timeout.Infinite : wait);
             }
         }
         finally { host.Dispose(); focusHost?.Dispose(); wake.Dispose(); }
     }
 
-    private bool WatchActive(RootState state) => state.EventsSubscribed && state.WatchGeneration == focusHost?.Generation;
+    private bool WatchActive(RootState state) => state.EventsSubscribed && state.WatchGeneration == (shellOnly ? host : focusHost!).Generation;
 
     private void ReportInfrastructure(RootState? state, Exception error, string operation, nint foreground)
     {
@@ -539,14 +718,19 @@ public sealed class TargetScanner : IDisposable
     private void PauseSetup(RootState state, Exception error, nint foreground)
     {
         state.SetupFailures++; state.RetryAt = Environment.TickCount64 + NodeRetryPolicy.RecoveryDelayMs;
-        if (state.SetupFailures >= 2) { state.Active = false; state.Dirty = false; state.ActiveSubtreeId = null; }
+        if (state.SetupFailures >= 2)
+        {
+            state.Active = false; state.Dirty = false; state.ActiveSubtreeId = null;
+            state.Layout?.Stop(); // Allow the next proximity probe to recover a failed refresh.
+        }
         ReportInfrastructure(state, error, "setup", foreground);
     }
 
     private void PublishRecovery(RootState state, nint foreground, Exception error)
     {
-        // Double-buffering: preserve the previous complete buffer during node recovery.
-        var targets = state.HasCommitted ? state.CommittedTargets : NestedTargetFilter.Filter(state.Recovery.CollectCachedTargets());
+        // Never restore invalid taskbar coordinates during node recovery.
+        var targets = state.SuppressTargets ? Array.Empty<Target>() :
+            state.HasCommitted ? state.CommittedTargets : NestedTargetFilter.Filter(state.Recovery.CollectCachedTargets());
         if (!state.HasCommitted && targets.Length == 0) targets = state.Published?.Targets ?? Array.Empty<Target>();
         var noResponse = error as UiaNoResponseException;
         var remote = error as UiaRemoteException;
@@ -558,7 +742,7 @@ public sealed class TargetScanner : IDisposable
             FailureKind = noResponse?.Kind ?? "RemoteError",
             FailureOperation = noResponse?.Operation ?? remote?.Operation,
             FailurePhase = noResponse?.Phase ?? remote?.Phase,
-            Entries = state.HasCommitted ? state.Committed : Array.Empty<CachedTarget>(),
+            Entries = !state.SuppressTargets && state.HasCommitted ? state.Committed : Array.Empty<CachedTarget>(),
             RootRuntimeId = state.RootRuntimeId
         };
     }
@@ -580,12 +764,30 @@ public sealed class TargetScanner : IDisposable
 
     private void Publish(nint foreground)
     {
-        var roots = states.Values.Where(state => state.Published is not null).Select(state => state.Published! with { EventsSubscribed = WatchActive(state) }).ToArray();
+        // The worker also wakes to check the foreground. Reuse the immutable snapshot on idle wakes.
+        var previous = ownSnapshot;
+        int pending = 0, subscribed = 0, length = 0, count = 0, skipped = 0;
+        var changed = previous.Foreground != foreground;
+        foreach (var state in states.Values)
+        {
+            if (state.Active || state.Dirty || state.DirtySubtrees.Count > 0) pending++;
+            var watching = WatchActive(state);
+            if (watching) subscribed++;
+            if (state.Published is not { } root) continue;
+            if (root.EventsSubscribed != watching) state.Published = root = root with { EventsSubscribed = watching };
+            if (length >= previous.Roots.Length || !ReferenceEquals(root, previous.Roots[length])) changed = true;
+            length++;
+            count += root.Targets.Length;
+            skipped += root.SkippedNodes;
+        }
+        Volatile.Write(ref subscribedRoots, subscribed);
+        if (!changed && length == previous.Roots.Length && pending == publishedPending) return;
+        publishedPending = pending;
+        var roots = new RootScanSnapshot[length];
+        var index = 0;
+        foreach (var state in states.Values)
+            if (state.Published is { } root) roots[index++] = root;
         var now = Environment.TickCount64;
-        var count = roots.Sum(root => root.Candidates(now).Count());
-        var pending = states.Values.Count(state => state.Active || state.Dirty || state.DirtySubtrees.Count > 0);
-        var skipped = roots.Sum(root => root.SkippedNodes);
-        subscribedRoots = states.Values.Count(WatchActive);
         var status = (shellOnly ? "桌面 / 任务栏" : "App") + $" · {count} 个控件" +
             (pending > 0 ? $" · {pending} 个区域继续扫描" : " · 已就绪") + (skipped > 0 ? $" · 已跳过 {skipped} 个异常节点" : "");
         Volatile.Write(ref ownSnapshot, new(roots, now, foreground, status)); PublishCombined();
@@ -603,13 +805,17 @@ public sealed class TargetScanner : IDisposable
 
     public static Target[] InspectWindow(nint handle)
     {
-        using var inspector = new UiaHostClient(true, _ => { });
+        var recovery = NodeRecovery.Empty();
+        using var inspector = new UiaHostClient(true, message =>
+        {
+            if (message.Node is { } node) recovery.Apply(node);
+        });
         inspector.Send(new(0, "begin", Handle: handle, HitWindow: NativeWindows.GetAncestor(handle, NativeWindows.GaRoot),
             Scope: ScanScope.Foreground, Foreground: handle, VerifyOcclusion: false), () => false);
         WireScan? scan; var until = Environment.TickCount64 + 3000;
         do { scan = inspector.Send(new(0, "advance", Handle: handle, Foreground: handle), () => false).Scan; }
         while (scan is { Complete: false } && Environment.TickCount64 < until);
-        return scan?.Targets.Select(target => target.ToTarget()).ToArray() ?? Array.Empty<Target>();
+        return scan is null ? [] : Array.ConvertAll(scan.GetEntries(recovery), entry => entry.Target);
     }
 
     public void Dispose()

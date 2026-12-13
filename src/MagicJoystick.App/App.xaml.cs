@@ -28,13 +28,14 @@ public partial class App : Application
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         var smokeTest = Array.IndexOf(Environment.GetCommandLineArgs(), "--smoke-test") >= 0;
+        var background = !smokeTest && Array.IndexOf(Environment.GetCommandLineArgs(), StartupRegistration.Argument) >= 0;
         if (smokeTest) TryWriteLog("smoke-trace.log", "Launching test instance\n");
         // A read-only smoke test can run alongside the user's live navigation instance.
         instance = new Mutex(true, smokeTest ? "Local\\MagicJoystick.SmokeTest" : "Local\\MagicJoystick.Desktop", out var created);
         if (!created)
         {
-            if (!smokeTest) Native.MessageBox(0, "MagicJoystick 已在运行，请从系统托盘打开。", "MagicJoystick", 0x40);
-            else Environment.ExitCode = 2;
+            if (smokeTest) Environment.ExitCode = 2;
+            else if (!background) Native.MessageBox(0, "MagicJoystick 已在运行，请从系统托盘打开。", "MagicJoystick", 0x40);
             instance.Dispose();
             instance = null;
             Exit();
@@ -49,6 +50,6 @@ public partial class App : Application
             instance.Dispose();
             instance = null;
         };
-        window.Activate();
+        if (!background) window.Activate();
     }
 }

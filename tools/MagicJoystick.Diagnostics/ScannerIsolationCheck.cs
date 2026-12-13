@@ -26,7 +26,7 @@ internal static class ScannerIsolationCheck
         }
         finally { releaseShell.Set(); }
         var shellReady = await DiagnosticHelpers.WaitUntilAsync(() => scanner.Diagnostics.DesktopScanPasses > 0 && scanner.Diagnostics.TaskbarScanPasses > 0);
-        await Task.Delay(1000); // Let any launch follow-up finish before taking the baseline.
+        await Task.Delay(3400); // Allow the bounded taskbar layout checks to finish.
         var before = scanner.Diagnostics;
         var beforeRoots = scanner.Snapshot.Roots.Where(root => ScanPolicy.IsShellScope(root.Root.Scope))
             .ToDictionary(root => root.Root.Handle, root => root.Updated);

@@ -8,7 +8,12 @@ namespace MagicJoystick.App;
 
 internal sealed class Controllers : IDisposable
 {
+    private static readonly uint HeaderSize = (uint)Marshal.SizeOf<Native.RawHeader>();
+    private static readonly string[] XboxIds = ["Xbox:0", "Xbox:1", "Xbox:2", "Xbox:3"];
+    private static readonly string[] XboxNames = ["Xbox / XInput · 玩家 1", "Xbox / XInput · 玩家 2", "Xbox / XInput · 玩家 3", "Xbox / XInput · 玩家 4"];
     private readonly Dictionary<nint, bool> devices = new();
+    private byte[] rawBuffer = new byte[256];
+    private string dualId = "";
     private ControllerState dualState;
     private nint dualDevice;
     private long lastDualReport;
@@ -51,35 +56,31 @@ internal sealed class Controllers : IDisposable
 
     internal void ReadRaw(nint handle)
     {
-        uint size = 0;
-        var headerSize = (uint)Marshal.SizeOf<Native.RawHeader>();
-        if (Native.GetRawInputData(handle, 0x10000003, 0, ref size, headerSize) == uint.MaxValue || size < headerSize + 8 || size > 65536) return;
-        var buffer = Marshal.AllocHGlobal((int)size);
-        try
+        // WM_INPUT is dispatched on the window thread. A normal packet fits in the reusable buffer.
+        var size = (uint)rawBuffer.Length;
+        var read = Native.GetRawInputData(handle, 0x10000003, rawBuffer, ref size, HeaderSize);
+        if (read == uint.MaxValue)
         {
-            if (Native.GetRawInputData(handle, 0x10000003, buffer, ref size, headerSize) == uint.MaxValue) return;
-            var header = Marshal.PtrToStructure<Native.RawHeader>(buffer);
-            if (header.Type != 2 || !IsDualSense(header.Device)) return;
-            var reportSize = Marshal.ReadInt32(buffer, (int)headerSize);
-            var count = Marshal.ReadInt32(buffer, (int)headerSize + 4);
-            if (reportSize < 10 || count < 1 || (long)reportSize * count > size - headerSize - 8) return;
-            // A WM_INPUT packet can contain multiple HID reports; retain the latest complete state.
-            var report = new byte[reportSize];
-            for (var i = 0; i < count; i++)
-            {
-                Marshal.Copy(buffer + (int)headerSize + 8 + i * reportSize, report, 0, reportSize);
-                if (!DualSenseReport.TryParse(report, out var state)) continue;
-                if (dualDevice != 0 && dualDevice != header.Device && Environment.TickCount64 - lastDualReport < 3000) continue;
-                dualState = state; dualDevice = header.Device; lastDualReport = Environment.TickCount64;
-            }
+            size = 0;
+            if (Native.GetRawInputData(handle, 0x10000003, null, ref size, HeaderSize) == uint.MaxValue ||
+                size <= rawBuffer.Length || size > 65536) return;
+            rawBuffer = new byte[size];
+            read = Native.GetRawInputData(handle, 0x10000003, rawBuffer, ref size, HeaderSize);
         }
-        finally { Marshal.FreeHGlobal(buffer); }
+        if (read < HeaderSize + 8 || read > rawBuffer.Length) return;
+        var header = MemoryMarshal.Read<Native.RawHeader>(rawBuffer);
+        if (header.Type != 2 || !IsDualSense(header.Device)) return;
+        var now = Environment.TickCount64;
+        if (dualDevice != 0 && dualDevice != header.Device && now - lastDualReport < 3000) return;
+        if (!DualSenseReport.TryParseHidPacket(rawBuffer.AsSpan((int)HeaderSize, (int)(read - HeaderSize)), out var state)) return;
+        if (dualDevice != header.Device) dualId = "DualSense:" + header.Device;
+        dualState = state; dualDevice = header.Device; lastDualReport = now;
     }
 
     internal bool Poll(string preference, out ControllerState state, out string id, out string name)
     {
         if (preference != "Xbox" && dualDevice != 0 && Environment.TickCount64 - lastDualReport < 3000)
-        { state = dualState; id = "DualSense:" + dualDevice; name = "DualSense · 原生 HID"; return true; }
+        { state = dualState; id = dualId; name = "DualSense · 原生 HID"; return true; }
         if (preference != "DualSense")
         {
             for (uint i = 0; i < 4; i++)
@@ -87,9 +88,21 @@ internal sealed class Controllers : IDisposable
                 if (Native.XInputGetState(i, out var raw) != 0) continue;
                 static double Axis(short value) => value < 0 ? value / 32768.0 : value / 32767.0;
                 var p = raw.Pad;
+                var flags = GamepadButtons.None;
+                if ((p.Buttons & 0x1000) != 0) flags |= GamepadButtons.South;
+                if ((p.Buttons & 0x2000) != 0) flags |= GamepadButtons.East;
+                if ((p.Buttons & 0x4000) != 0) flags |= GamepadButtons.West;
+                if ((p.Buttons & 0x8000) != 0) flags |= GamepadButtons.North;
+                if ((p.Buttons & 0x0100) != 0) flags |= GamepadButtons.LeftShoulder;
+                if ((p.Buttons & 0x0200) != 0) flags |= GamepadButtons.RightShoulder;
+                if ((p.Buttons & 0x0040) != 0) flags |= GamepadButtons.LeftStickPress;
+                if ((p.Buttons & 0x0080) != 0) flags |= GamepadButtons.RightStickPress;
+                if ((p.Buttons & 0x0020) != 0) flags |= GamepadButtons.Back;
+                if ((p.Buttons & 0x0010) != 0) flags |= GamepadButtons.Start;
                 state = new(new(Axis(p.LeftX), -Axis(p.LeftY)), new(Axis(p.RightX), -Axis(p.RightY)),
-                    p.LeftTrigger / 255.0, p.RightTrigger / 255.0, (p.Buttons & 0x100) != 0, (p.Buttons & 0x200) != 0);
-                id = "Xbox:" + i; name = "Xbox / XInput · 玩家 " + (i + 1); return true;
+                    p.LeftTrigger / 255.0, p.RightTrigger / 255.0, (p.Buttons & 0x0100) != 0, (p.Buttons & 0x0200) != 0,
+                    flags, ControllerState.XInputDPad(p.Buttons));
+                id = XboxIds[i]; name = XboxNames[i]; return true;
             }
         }
         state = default; id = ""; name = "等待连接 Xbox 或 DualSense"; return false;

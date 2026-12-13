@@ -15,6 +15,13 @@ public static class NativeWindows
     [StructLayout(LayoutKind.Sequential)]
     public struct Point { public int X, Y; }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Rect { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(nint window, out Rect rect);
+    public static bool NearWindow(nint handle, Vec origin, double radius) =>
+        GetWindowRect(handle, out var rect) && origin.X >= rect.Left - radius && origin.X <= rect.Right + radius &&
+        origin.Y >= rect.Top - radius && origin.Y <= rect.Bottom + radius;
+
     public delegate bool EnumWindowProc(nint window, nint parameter);
 
     [DllImport("user32.dll")] public static extern nint GetForegroundWindow();
@@ -41,18 +48,42 @@ public static class NativeWindows
         return name.ToString();
     }
 
-    public static string? TryGetProcessName(nint window)
+    private const uint ProcessQueryLimitedInformation = 0x1000;
+
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern nint OpenProcess(uint access, [MarshalAs(UnmanagedType.Bool)] bool inherit, uint pid);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)] private static extern bool QueryFullProcessImageNameW(nint process, uint flags, StringBuilder buffer, ref int size);
+    [DllImport("kernel32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool CloseHandle(nint handle);
+
+    public static (string? ProcessName, string? ExecutablePath) TryGetProcessInfo(nint window)
     {
         GetWindowThreadProcessId(window, out var pid);
-        if (pid == 0) return null;
+        if (pid == 0) return (null, null);
+        string? exePath = null;
+        var handle = OpenProcess(ProcessQueryLimitedInformation, false, pid);
+        if (handle != 0)
+        {
+            try
+            {
+                var buffer = new StringBuilder(1024);
+                var size = buffer.Capacity;
+                if (QueryFullProcessImageNameW(handle, 0, buffer, ref size) && size > 0)
+                    exePath = buffer.ToString(0, size);
+            }
+            finally { CloseHandle(handle); }
+        }
+        if (!string.IsNullOrEmpty(exePath))
+            return (Path.GetFileNameWithoutExtension(exePath), exePath);
         try
         {
             using var process = Process.GetProcessById((int)pid);
-            return process.ProcessName;
+            return (process.ProcessName, null);
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception)
         {
-            return null;
+            return (null, null);
         }
     }
+
+    public static string? TryGetProcessName(nint window) => TryGetProcessInfo(window).ProcessName;
 }

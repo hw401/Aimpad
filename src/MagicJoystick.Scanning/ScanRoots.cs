@@ -58,12 +58,12 @@ public static class ScanRoots
                 if (desktop != 0) break;
             }
         }
-        Add(desktop, ScanScope.Desktop);
-
+        // Give the taskbar the first slice when the desktop also needs rebuilding.
         Add(NativeWindows.FindWindow("Shell_TrayWnd", null), ScanScope.Taskbar);
         nint secondary = 0;
         while ((secondary = NativeWindows.FindWindowEx(0, secondary, "Shell_SecondaryTrayWnd", null)) != 0)
             Add(secondary, ScanScope.Taskbar);
+        Add(desktop, ScanScope.Desktop);
         return roots.Values.ToArray();
     }
 

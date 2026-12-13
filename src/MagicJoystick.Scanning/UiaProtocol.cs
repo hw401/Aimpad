@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using MagicJoystick.Core;
 
 namespace MagicJoystick.Scanning;
@@ -7,7 +9,7 @@ public sealed record UiaRequest(long Id, string Operation, long Handle = 0, long
     bool VerifyOcclusion = true, int OwnerProcessId = 0, string? TestBehavior = null, NodeRecovery? Recovery = null, long Cycle = 0,
     string? SubtreeRuntimeId = null, string[]? SubtreeAncestors = null);
 
-public enum NodeRejection { None, Type, Visibility, Hit, Failed }
+public enum NodeRejection { None, Type, Visibility, Hit, Failed, Disabled }
 
 public sealed record NodeReadResult(WireTarget? Target = null, NodeRejection Rejection = NodeRejection.None, bool UnknownType = false,
     string? RuntimeId = null, string[]? Ancestors = null, bool IsContainer = false);
@@ -16,7 +18,7 @@ public sealed record NodeProgress(string Key, string Phase, int Attempt, bool Pe
     bool Failed = false, bool ReadCompleted = false, NodeReadResult? Read = null, string? ErrorType = null);
 
 public sealed record UiChangeEvent(ScanRefreshReason Reason, string? RuntimeId = null, string? RemovedRuntimeId = null,
-    int PropertyId = 0, int StructureChangeType = -1, int EventId = 0,
+    int PropertyId = 0, [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] int StructureChangeType = -1, int EventId = 0,
     string? Name = null, bool? IsEnabled = null, bool? IsOffscreen = null,
     double? X = null, double? Y = null, double? Width = null, double? Height = null);
 
@@ -64,27 +66,35 @@ public sealed record WireTarget(string Id, string Name, double X, double Y, doub
     public Target ToTarget() => new(Id, Name, new(X, Y, Width, Height), (nint)Window);
 }
 
-public sealed record WireScan(WireTarget[] Targets, bool Complete, int Visited, int PendingDepth,
+public sealed record WireScan(bool Complete, int Visited, int PendingDepth,
     int RejectedType, int RejectedVisibility, int RejectedHit, int Errors, long ElapsedMs,
     int NodeRetries = 0, int SkippedNodes = 0, int SkippedBranches = 0, int UndefinedTargets = 0,
     WireCachedTarget[]? Entries = null, string? RootRuntimeId = null)
 {
-    public static WireScan From(RootScanSnapshot value) => new(Array.ConvertAll(value.Targets, WireTarget.From),
-        value.Complete, value.Visited, value.PendingDepth, value.RejectedType, value.RejectedVisibility,
-        value.RejectedHit, value.Errors, value.ElapsedMs,
-        value.NodeRetries, value.SkippedNodes, value.SkippedBranches, value.UndefinedTargets,
-        value.Entries is { Length: > 0 } entries ? Array.ConvertAll(entries, WireCachedTarget.From) : null,
-        value.RootRuntimeId);
+    public static WireScan Capture(IScanSession session, nint foreground)
+    {
+        // ReadCompleted already sent the incremental data before this reply. Only the final
+        // snapshot is authoritative after replay, which may have dropped stale runtime IDs.
+        var value = session.Capture(foreground, includeTargets: session.Complete);
+        return new(value.Complete, value.Visited, value.PendingDepth, value.RejectedType, value.RejectedVisibility,
+            value.RejectedHit, value.Errors, value.ElapsedMs,
+            value.NodeRetries, value.SkippedNodes, value.SkippedBranches, value.UndefinedTargets,
+            value.Complete ? Array.ConvertAll(value.Entries, WireCachedTarget.From) : null, value.RootRuntimeId);
+    }
 
-    public RootScanSnapshot ToSnapshot(ScanRoot root, nint foreground) => new(root,
-        Array.ConvertAll(Targets, value => value.ToTarget()), Environment.TickCount64, foreground, Complete,
+    public CachedTarget[] GetEntries(NodeRecovery recovery) => Complete
+        ? Array.ConvertAll(Entries ?? throw new InvalidDataException("Missing final scan entries"), value => value.ToCachedTarget())
+        : recovery.CollectCachedTargets();
+
+    public RootScanSnapshot ToSnapshot(ScanRoot root, nint foreground, CachedTarget[] entries, Target[] targets) => new(root,
+        targets, Environment.TickCount64, foreground, Complete,
         Visited, PendingDepth, RejectedType, RejectedVisibility, RejectedHit, Errors, ElapsedMs)
     {
         NodeRetries = NodeRetries,
         SkippedNodes = SkippedNodes,
         SkippedBranches = SkippedBranches,
         UndefinedTargets = UndefinedTargets,
-        Entries = Entries is not null ? Array.ConvertAll(Entries, value => value.ToCachedTarget()) : Array.Empty<CachedTarget>(),
+        Entries = entries,
         RootRuntimeId = RootRuntimeId
     };
 }
@@ -93,4 +103,10 @@ public sealed record UiaMessage(string Kind, long Id = 0, long Handle = 0,
     ScanRefreshReason Reason = ScanRefreshReason.None, WireScan? Scan = null,
     long Attention = 0, bool FocusSubscribed = false, string? Error = null, string? Phase = null,
     NodeProgress? Node = null, bool EventsSubscribed = false, long Cycle = 0,
-    UiChangeEvent? Change = null, bool SubtreeResolved = true);
+    UiChangeEvent? Change = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] bool SubtreeResolved = true)
+{
+    // Most progress fields are empty. Keep explicit values for parameters whose constructor
+    // defaults differ from the CLR defaults (ChildAdded = 0 and unresolved subtree = false).
+    private static readonly JsonSerializerOptions Options = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingDefault };
+    public string Serialize() => JsonSerializer.Serialize(this, Options);
+}

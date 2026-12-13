@@ -1,7 +1,9 @@
 using MagicJoystick.Core;
 using MagicJoystick.Scanning;
 
-// Read-only scope/event diagnostics. No input engine or input injection is used.
+// Read-only diagnostics. The benchmark uses a simulated desktop without injecting input.
+if (args.FirstOrDefault() == "--benchmark")
+    return PerformanceCheck.Run();
 if (args.FirstOrDefault() == "--probe-scan-exception" && args.Length >= 3)
     return ScanExceptionProbe.Run((nint)Convert.ToInt64(args[1], 16), args[2]);
 if (args.FirstOrDefault() == "--verify-retry")

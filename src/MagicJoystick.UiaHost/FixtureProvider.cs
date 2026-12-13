@@ -53,6 +53,7 @@ internal static class FixtureProvider
         NodeReadResult Read(Node node)
         {
             if (node.Id < 0 || behavior == "zero") return new(Rejection: NodeRejection.Type);
+            if (behavior == "disabled" && node.Id == 2) return new(Rejection: NodeRejection.Disabled);
             if (behavior == "slow-progress") Thread.Sleep(200);
             if (behavior == "slow-rescan") Thread.Sleep(160);
             if (node.Id == 1)
@@ -79,7 +80,8 @@ internal static class FixtureProvider
                 behavior == "slow-rescan" ? "rescan-" + node.Id :
                 unknown ? null : "fixture";
             var label = NodeRetryPolicy.Label(name, unknown ? null : "ControlType.Button");
-            return new(new("fixture-" + node.Id, label, node.Id * 30, 10, 20, 20, root.HitWindow), UnknownType: unknown);
+            var x = node.Id * 30 + (behavior == "shifted" ? 22 : 0);
+            return new(new("fixture-" + node.Id, label, x, 10, 20, 20, root.HitWindow), UnknownType: unknown);
         }
         session = new NodeScanSession<Node>(root, recovery, progress, () => start, Read,
             node =>

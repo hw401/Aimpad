@@ -7,7 +7,7 @@ public interface IScanSession
 {
     bool Complete { get; }
     void Advance(int milliseconds, int maxSteps = 180);
-    RootScanSnapshot Capture(nint foreground);
+    RootScanSnapshot Capture(nint foreground, bool includeTargets = true);
 }
 
 // Both real providers and fault-injection providers use this exact traversal,
@@ -23,7 +23,7 @@ public sealed class NodeScanSession<T> : IScanSession where T : class
     private readonly string[] baseAncestors;
     private readonly Action<string, T>? onNodeResolved;
     private readonly Dictionary<T, string?> identities = new(ReferenceEqualityComparer.Instance);
-    private readonly HashSet<string> seenReads = new();
+    private readonly HashSet<string>? unreplayed;
     private readonly IncrementalTreeWalk<T>? walk;
     private readonly Stopwatch elapsed = Stopwatch.StartNew();
     private string? rootRuntimeId;
@@ -33,6 +33,7 @@ public sealed class NodeScanSession<T> : IScanSession where T : class
         string[]? baseAncestors = null, Action<string, T>? onNodeResolved = null)
     {
         this.root = root; this.recovery = recovery ?? NodeRecovery.Empty(); this.progress = progress;
+        if (this.recovery.Reads.Count > 0) unreplayed = new(this.recovery.Reads.Keys);
         this.read = read; this.first = first; this.next = next;
         this.identify = identify;
         this.baseAncestors = baseAncestors ?? Array.Empty<string>();
@@ -98,34 +99,53 @@ public sealed class NodeScanSession<T> : IScanSession where T : class
             walk.Step(node =>
             {
                 var id = Identity(node, operation.Path);
-                var key = (id ?? operation.Path) + "|Read"; seenReads.Add(key);
+                var key = (id ?? operation.Path) + "|Read";
+                unreplayed?.Remove(key);
                 if (recovery.Reads.ContainsKey(key)) return;
-                var ancestors = CollectAncestors();
                 var result = id is null ? new NodeReadResult(Rejection: NodeRejection.Failed) :
                     Execute(key, "GetUpdatedCache", () => read(node), new NodeReadResult(Rejection: NodeRejection.Failed));
-                result = result with { RuntimeId = id, Ancestors = ancestors };
+                if (result.Target is not null)
+                    result = result with { RuntimeId = id, Ancestors = CollectAncestors() };
+                else if (result.Rejection == NodeRejection.Disabled)
+                    result = result with { RuntimeId = id };
                 recovery.Reads[key] = result;
                 progress?.Invoke(new(key, "GetUpdatedCache", 0, false, ReadCompleted: true, Read: result));
             }, node => Execute((Identity(node, operation.Path) ?? operation.Path) + "|FirstChild", "GetFirstChild", () => first(node), null),
-                node => Execute((Identity(node, operation.Path) ?? operation.Path) + "|NextSibling", "GetNextSibling", () => next(node), null));
+                node =>
+                {
+                    var sibling = Execute((Identity(node, operation.Path) ?? operation.Path) + "|NextSibling", "GetNextSibling", () => next(node), null);
+                    // This node has left the traversal stack. Do not retain its provider until the entire scan ends.
+                    identities.Remove(node);
+                    return sibling;
+                });
         }
     }
 
-    public RootScanSnapshot Capture(nint foreground)
+    public RootScanSnapshot Capture(nint foreground, bool includeTargets = true)
     {
         // Replaying navigation validates runtime identities. At completion, stale
         // memoized controls removed during recovery must not survive in the tree.
-        if (Complete)
-            foreach (var key in recovery.Reads.Keys.Where(key => !seenReads.Contains(key)).ToArray()) recovery.Reads.Remove(key);
-        var reads = recovery.Reads.Values.ToArray();
-        var entries = recovery.CollectCachedTargets();
-        return new(root, entries.Select(entry => entry.Target).ToArray(), Environment.TickCount64, foreground, Complete,
-            walk?.Visited ?? 0, walk?.PendingDepth ?? 0, reads.Count(value => value.Rejection == NodeRejection.Type),
-            reads.Count(value => value.Rejection == NodeRejection.Visibility), reads.Count(value => value.Rejection == NodeRejection.Hit),
+        if (Complete && unreplayed is not null)
+            foreach (var key in unreplayed) recovery.Reads.Remove(key);
+        int type = 0, visibility = 0, hit = 0, undefined = 0;
+        foreach (var value in recovery.Reads.Values)
+        {
+            switch (value.Rejection)
+            {
+                case NodeRejection.Type: type++; break;
+                case NodeRejection.Disabled:
+                case NodeRejection.Visibility: visibility++; break;
+                case NodeRejection.Hit: hit++; break;
+            }
+            if (value.UnknownType && value.Target is not null) undefined++;
+        }
+        var entries = includeTargets ? recovery.CollectCachedTargets() : Array.Empty<CachedTarget>();
+        return new(root, Array.ConvertAll(entries, entry => entry.Target), Environment.TickCount64, foreground, Complete,
+            walk?.Visited ?? 0, walk?.PendingDepth ?? 0, type, visibility, hit,
             recovery.Failures.Values.Sum(), elapsed.ElapsedMilliseconds)
         {
             NodeRetries = recovery.Retries, SkippedNodes = recovery.SkippedNodes, SkippedBranches = recovery.SkippedBranches,
-            UndefinedTargets = reads.Count(value => value.UnknownType && value.Target is not null),
+            UndefinedTargets = undefined,
             Entries = entries,
             RootRuntimeId = rootRuntimeId
         };
