@@ -3,6 +3,7 @@ using MagicJoystick.Core;
 
 var tests = new (string Name, Action Run)[]
 {
+    ("交互教程用默认输入并隔离桌面", TutorialTests.Run),
     ("分段遍历 3000 个兄弟节点全部完成且不重复", () =>
     {
         var root = new TestNode(-1); for (var i = 0; i < 3000; i++) root.Add(new(i));
@@ -352,6 +353,8 @@ var tests = new (string Name, Action Run)[]
         e.Tick(right, targets, 40, 0.008);
         True(e.SnapVisual.Active && d.Cursor.X is > 500 and < 1000);
         e.Tick(State(buttons: GamepadButtons.South), targets, 55, 0.008);
+        Near(1000, d.Cursor.X); Equal(0, d.Clicks.Count); True(!e.SnapVisual.Active);
+        e.Tick(default, targets, 63, 0.008);
         Near(1000, d.Cursor.X); Equal(false, d.Clicks.Single()); True(!e.SnapVisual.Active);
     }),
     ("十字键中途反向从当前位置滑行，换到空方向后立即停止", () =>
@@ -717,9 +720,11 @@ var tests = new (string Name, Action Run)[]
         var (d, e) = Engine(); Target[] targets = [T("ok", 80, 0)];
         e.Tick(State(lx: 1), targets, 10, 0.016); True(d.Cursor.X < 80);
         e.Tick(State(buttons: GamepadButtons.South), targets, 20, 0.016);
-        Near(80, d.Cursor.X); Equal(1, d.Clicks.Count); Equal(false, d.Clicks[0]);
+        Near(80, d.Cursor.X); Equal(0, d.Clicks.Count);
         e.Tick(State(buttons: GamepadButtons.South), targets, 60, 0.016);
-        Equal(1, d.Clicks.Count); // Held confirm must not repeat
+        Equal(0, d.Clicks.Count);
+        e.Tick(default, targets, 90, 0.016);
+        Equal(false, d.Clicks.Single());
     }),
     ("默认 13.5 格每秒，纵横满推均为旧版的 1.5 倍，滑块上限 36", () =>
     {
@@ -764,24 +769,25 @@ var tests = new (string Name, Action Run)[]
     {
         var old = Settings.FromJson("""{"ScrollSpeed":9,"Bindings":{"RightClick":0,"ToggleSnap":0}}""");
         Near(13.5, old.ScrollSpeed);
-        Equal(GamepadButton.East, old.Bindings.RightClick);
-        Equal(GamepadButton.North, old.Bindings.ToggleSnap);
-        Equal(GamepadButton.Start, old.Bindings.ShowWindow);
+        Equal(GamepadButton.East, old.Bindings[BindingAction.RightClick][0]);
+        Equal(GamepadButton.North, old.Bindings[BindingAction.ToggleSnap][0]);
+        Equal(GamepadButton.Start, old.Bindings[BindingAction.ShowWindow][0]);
         var custom = Settings.FromJson("""{"ScrollSpeed":12.5,"Bindings":{"Confirm":2,"TaskView":12,"RightClick":0,"ToggleSnap":3}}""");
         Near(12.5, custom.ScrollSpeed);
-        Equal(GamepadButton.None, custom.Bindings.RightClick);
-        Equal(GamepadButton.West, custom.Bindings.ToggleSnap);
-        Equal(GamepadButton.None, custom.Bindings.ShowWindow);
+        Equal(GamepadButton.None, custom.Bindings[BindingAction.RightClick][0]);
+        Equal(GamepadButton.West, custom.Bindings[BindingAction.ToggleSnap][0]);
+        Equal(GamepadButton.None, custom.Bindings[BindingAction.ShowWindow][0]);
         var partial = Settings.FromJson("""{"Bindings":{"Confirm":2,"TaskView":4}}""");
-        Equal(GamepadButton.None, partial.Bindings.RightClick);
-        Equal(GamepadButton.None, partial.Bindings.ToggleSnap);
+        Equal(GamepadButton.None, partial.Bindings[BindingAction.RightClick][0]);
+        Equal(GamepadButton.None, partial.Bindings[BindingAction.ToggleSnap][0]);
         old.ScrollSpeed = 9;
-        old.Bindings.RightClick = old.Bindings.ToggleSnap = old.Bindings.ShowWindow = GamepadButton.None;
+        foreach (var action in new[] { BindingAction.RightClick, BindingAction.ToggleSnap, BindingAction.ShowWindow })
+            True(old.Bindings.TryAssign(action, 0, GamepadButton.None));
         var saved = Settings.FromJson(JsonSerializer.Serialize(old));
         Near(9, saved.ScrollSpeed);
-        Equal(GamepadButton.None, saved.Bindings.RightClick);
-        Equal(GamepadButton.None, saved.Bindings.ToggleSnap);
-        Equal(GamepadButton.None, saved.Bindings.ShowWindow);
+        Equal(GamepadButton.None, saved.Bindings[BindingAction.RightClick][0]);
+        Equal(GamepadButton.None, saved.Bindings[BindingAction.ToggleSnap][0]);
+        Equal(GamepadButton.None, saved.Bindings[BindingAction.ShowWindow][0]);
     }),
     ("Menu 唤起按下沿生效，焦点和副屏全屏白名单独立拦截且不会延迟触发", () =>
     {
@@ -789,7 +795,7 @@ var tests = new (string Name, Action Run)[]
         var shortcut = new WindowShortcut(() => { checks++; return fullscreen; });
         var settings = new Settings { DisabledApps = ["game.exe"] };
         var start = State(buttons: GamepadButtons.Start);
-        bool Open(ControllerState state, string app = "other") => shortcut.ShouldOpen(state, settings.Bindings.ShowWindow,
+        bool Open(ControllerState state, string app = "other") => shortcut.ShouldOpen(state, settings.Bindings[BindingAction.ShowWindow],
             AppFilterPolicy.IsSnapDisabled(app, null, settings));
         True(!Open(start)); True(!Open(default));
         True(!Open(start, "GAME")); True(!Open(start)); Equal(0, checks);
@@ -799,11 +805,11 @@ var tests = new (string Name, Action Run)[]
         True(!Open(start)); True(!Open(default)); True(Open(start)); True(!Open(start)); Equal(2, checks);
         shortcut.Reset(); True(!Open(start));
         var model = new SettingsViewModel(settings);
-        model.ShowWindowIndex = Array.IndexOf(SettingsViewModel.ButtonOptions, GamepadButton.Back);
+        True(model.TryBind(BindingAction.ShowWindow, 0, GamepadButton.Back));
         True(!Open(default)); True(!Open(start)); True(Open(State(buttons: GamepadButtons.Back)));
-        model.ShowWindowIndex = 0;
+        True(model.TryBind(BindingAction.ShowWindow, 0, GamepadButton.None));
         True(!Open(default)); True(!Open(start));
-        model.ResetBindings(); Equal(GamepadButton.Start, settings.Bindings.ShowWindow);
+        model.ResetBindings(); Equal(GamepadButton.Start, settings.Bindings[BindingAction.ShowWindow][0]);
     }),
     ("切入白名单立即停止旧窗口的吸附滑行", () =>
     {
@@ -817,19 +823,102 @@ var tests = new (string Name, Action Run)[]
     {
         var settings = new Settings();
         var vm = new SettingsViewModel(settings);
-        vm.ConfirmIndex = Array.IndexOf(SettingsViewModel.ButtonOptions, GamepadButton.East);
-        vm.RightClickIndex = Array.IndexOf(SettingsViewModel.ButtonOptions, GamepadButton.West);
-        vm.ToggleSnapIndex = Array.IndexOf(SettingsViewModel.ButtonOptions, GamepadButton.North);
+        True(vm.TryBind(BindingAction.LeftClick, 0, GamepadButton.East, replace: true));
+        True(vm.TryBind(BindingAction.RightClick, 0, GamepadButton.West));
+        True(vm.TryBind(BindingAction.ToggleSnap, 0, GamepadButton.North));
         var (d, e) = Engine(settings);
         e.Tick(State(buttons: GamepadButtons.South), [], 10, 0.016); Equal(0, d.Clicks.Count);
-        e.Tick(State(buttons: GamepadButtons.East), [], 20, 0.016); Equal(false, d.Clicks.Single());
+        e.Tick(State(buttons: GamepadButtons.East), [], 20, 0.016); Equal(0, d.Clicks.Count);
+        e.Tick(default, [], 25, 0.016); Equal(false, d.Clicks.Single());
         e.Tick(State(buttons: GamepadButtons.West), [], 30, 0.016); Equal(true, d.Clicks[1]);
         e.Tick(State(buttons: GamepadButtons.North), [], 40, 0.016); True(!settings.SnapEnabled);
         vm.ResetBindings();
-        Equal(GamepadButton.South, settings.Bindings.Confirm);
-        Equal(GamepadButton.East, settings.Bindings.RightClick);
-        Equal(GamepadButton.North, settings.Bindings.ToggleSnap);
-        Equal(GamepadButton.Start, settings.Bindings.ShowWindow);
+        Equal(GamepadButton.South, settings.Bindings[BindingAction.LeftClick][0]);
+        Equal(GamepadButton.East, settings.Bindings[BindingAction.RightClick][0]);
+        Equal(GamepadButton.North, settings.Bindings[BindingAction.ToggleSnap][0]);
+        Equal(GamepadButton.Start, settings.Bindings[BindingAction.ShowWindow][0]);
+    }),
+    ("左键四槽保存与冲突确认，拒绝替换不更改已绑定的两个动作", () =>
+    {
+        var settings = new Settings();
+        var vm = new SettingsViewModel(settings);
+        int commits = 0;
+        vm.SettingChanged += _ => commits++;
+        True(vm.TryBind(BindingAction.LeftClick, 3, GamepadButton.West));
+        True(!vm.TryBind(BindingAction.LeftClick, 4, GamepadButton.Back));
+        True(!vm.TryBind(BindingAction.LeftClick, 2, GamepadButton.West));
+        True(!vm.TryBind(BindingAction.LeftClick, 3, GamepadButton.East));
+        Equal(1, commits);
+        Equal(GamepadButton.West, settings.Bindings[BindingAction.LeftClick][3]);
+        Equal(GamepadButton.East, settings.Bindings[BindingAction.RightClick][0]);
+        True(vm.TryBind(BindingAction.LeftClick, 3, GamepadButton.East, replace: true));
+        Equal(2, commits);
+        var copy = Settings.FromJson(JsonSerializer.Serialize(settings)).Bindings;
+        Equal(GamepadButton.None, copy[BindingAction.RightClick][0]);
+        True(copy[BindingAction.LeftClick].SequenceEqual([GamepadButton.South, GamepadButton.LeftTrigger,
+            GamepadButton.RightTrigger, GamepadButton.East]));
+        True(copy.OwnerOf(GamepadButton.West) is null);
+    }),
+    ("旧版多键和冲突迁移，损坏或过长的键位数组不会导致重复触发", () =>
+    {
+        var old = Settings.FromJson("""{"Bindings":{"Confirm":3,"PrimaryTrigger":0,"SecondaryTrigger":9,"TaskView":3,"SecondaryTaskView":11,"ShowWindow":0}}""").Bindings;
+        True(old[BindingAction.LeftClick].SequenceEqual([GamepadButton.West, GamepadButton.None, GamepadButton.LeftStickPress, GamepadButton.None]));
+        Equal(GamepadButton.None, old[BindingAction.TaskView][0]);
+        Equal(GamepadButton.Back, old[BindingAction.TaskView][1]);
+        Equal(GamepadButton.None, old[BindingAction.ShowWindow][0]);
+        var bad = Settings.FromJson("""{"Bindings":{"LeftClick":[3,3,null,500,1],"RightClick":[3,2]}}""").Bindings;
+        True(bad[BindingAction.LeftClick].SequenceEqual([GamepadButton.West, GamepadButton.None, GamepadButton.None, GamepadButton.None]));
+        Equal(GamepadButton.None, bad[BindingAction.RightClick][0]);
+        Equal(GamepadButton.East, bad[BindingAction.RightClick][1]);
+    }),
+    ("叉键和自定义第四左键均短按释放单击、长按右键、按住拨杆拖动", () =>
+    {
+        var settings = new Settings();
+        True(settings.Bindings.TryAssign(BindingAction.LeftClick, 3, GamepadButton.West));
+        foreach (var key in new[] { GamepadButtons.South, GamepadButtons.West })
+        {
+            var (d, e) = Engine(settings);
+            var held = State(buttons: key);
+            e.Tick(held, [], 10, 0.008);
+            Equal(0, d.Clicks.Count);
+            e.Tick(default, [], 50, 0.008);
+            Equal(false, d.Clicks.Single());
+            e.Tick(held, [], 100, 0.008);
+            e.Tick(held, [], 580, 0.008);
+            Equal(true, d.Clicks[1]);
+            e.Tick(held, [], 900, 0.008);
+            e.Tick(default, [], 910, 0.008);
+            e.Tick(held, [], 1000, 0.008);
+            e.Tick(held with { Left = new(1, 0) }, [], 1100, 0.008);
+            True(e.IsDragging && d.Cursor.X > 0);
+            e.Tick(State(lt: 1, buttons: key), [], 1600, 0.008);
+            e.Tick(State(lt: 1), [], 1700, 0.008);
+            True(e.IsDragging);
+            e.Tick(default, [], 1800, 0.008);
+            True(!e.IsDragging);
+            Equal(2, d.Clicks.Count);
+            Equal(2, d.ButtonEvents.Count);
+            Equal((false, true), d.ButtonEvents[0]); Equal((false, false), d.ButtonEvents[1]);
+        }
+    }),
+    ("第四绑定可唤起窗口、开关吸附、独立右键及任务视图", () =>
+    {
+        var settings = new Settings();
+        var b = settings.Bindings;
+        True(b.TryAssign(BindingAction.ShowWindow, 3, GamepadButton.Back));
+        True(b.TryAssign(BindingAction.ToggleSnap, 3, GamepadButton.LeftStickPress));
+        True(b.TryAssign(BindingAction.RightClick, 3, GamepadButton.RightStickPress));
+        True(b.TryAssign(BindingAction.TaskView, 3, GamepadButton.West));
+        var shortcut = new WindowShortcut(() => false);
+        True(!shortcut.ShouldOpen(default, b[BindingAction.ShowWindow], false));
+        True(shortcut.ShouldOpen(State(buttons: GamepadButtons.Back), b[BindingAction.ShowWindow], false));
+        var (d, e) = Engine(settings);
+        e.Tick(State(buttons: GamepadButtons.LeftStickPress), [], 10, 0.008);
+        True(!settings.SnapEnabled);
+        e.Tick(State(buttons: GamepadButtons.RightStickPress), [], 20, 0.008);
+        Equal(true, d.Clicks.Single());
+        e.Tick(State(buttons: GamepadButtons.West), [], 30, 0.008);
+        Equal("任务视图", e.LastAction);
     }),
     ("按压扳机并拨动左摇杆执行左键拖动，期间不触发右键或吸附，松开释放", () =>
     {
@@ -855,6 +944,45 @@ var tests = new (string Name, Action Run)[]
         True(e.IsDragging); Equal((false, true), d.ButtonEvents.Single());
         e.Reset();
         True(!e.IsDragging); Equal(2, d.ButtonEvents.Count); Equal((false, false), d.ButtonEvents[1]);
+    }),
+    ("Steam 客户端默认过滤，用户开关和手动添加的应用独立持久化", () =>
+    {
+        var settings = Settings.FromJson("""{"SchemaVersion":1,"DisabledApps":["Example"]}""");
+        True(settings.FilterSteam);
+        foreach (var process in new[] { "steam", "steamwebhelper" })
+        {
+            var file = process.ToUpperInvariant() + ".EXE";
+            True(AppFilterPolicy.IsSnapDisabled(file, null, settings));
+            True(AppFilterPolicy.IsSnapDisabled(null, Path.Combine(AppContext.BaseDirectory, file), settings));
+        }
+        True(!AppFilterPolicy.IsSnapDisabled("SteamVR", null, settings));
+        settings.FilterSteam = false;
+        var saved = Settings.FromJson(JsonSerializer.Serialize(settings));
+        True(!AppFilterPolicy.IsSnapDisabled("steamwebhelper", null, saved));
+        True(AppFilterPolicy.IsSnapDisabled("Example", null, saved));
+        saved.DisabledApps.Add("steam.exe");
+        True(AppFilterPolicy.IsSnapDisabled("steam", null, saved));
+    }),
+    ("任务管理器名称精确匹配但不默认禁用吸附", () =>
+    {
+        True(!AppFilterPolicy.IsSnapDisabled("Taskmgr", null, new Settings()));
+        True(AppFilterPolicy.IsTaskManager("TASKMGR.exe"));
+        True(!AppFilterPolicy.IsTaskManager("taskmgrhelper.exe"));
+    }),
+    ("前台切换取消滑行，从过滤窗口返回时可继续十字键导航", () =>
+    {
+        var (desktop, engine) = Engine();
+        var right = new ControllerState { DPad = new(1, 0) };
+        Target[] targets = [T("button", 90, 0)];
+        engine.Tick(right, targets, 8, 0.008);
+        True(engine.SnapVisual.Active);
+        engine.ForegroundChanged();
+        var stopped = desktop.Cursor;
+        engine.Tick(right, targets, 16, 0.008, snapAllowed: false);
+        True(!engine.SnapVisual.Active && desktop.Cursor == stopped);
+        engine.ForegroundChanged();
+        engine.Tick(right, targets, 24, 0.008);
+        True(engine.SnapVisual.Active && desktop.Cursor.X > stopped.X);
     }),
     ("应用白名单与游戏目录正确识别并禁用吸附但保留自由移动", () =>
     {

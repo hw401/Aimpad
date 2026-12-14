@@ -4,18 +4,26 @@ namespace MagicJoystick.Core;
 public sealed class WindowShortcut(Func<bool> hasFilteredFullscreen)
 {
     private bool released;
-    private GamepadButton binding;
+    private int bindingMask;
 
     public void Reset() => released = false;
 
-    public bool ShouldOpen(ControllerState state, GamepadButton button, bool foregroundFiltered)
+    public bool ShouldOpen(ControllerState state, ReadOnlySpan<GamepadButton> buttons, bool foregroundFiltered)
     {
-        if (binding != button)
+        int mask = 0;
+        bool pressed = false;
+        foreach (var key in buttons)
         {
-            binding = button;
+            if (key == GamepadButton.None) continue;
+            mask |= 1 << (int)key;
+            pressed |= state.IsPressed(key);
+        }
+        if (bindingMask != mask)
+        {
+            bindingMask = mask;
             Reset();
         }
-        if (!state.IsPressed(button))
+        if (!pressed)
         {
             released = true;
             return false;

@@ -43,12 +43,15 @@
                                     </Grid>
                                     <TextBlock x:Name="ActionStatus" Text="等待连接 Xbox / DualSense 手柄" Style="{StaticResource SubtitleTextBlockStyle}" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="ScanStatus" Text="正在获取窗口控件…" Style="{StaticResource SecondaryTextStyle}"/>
-                                    <TextBlock x:Name="FilterStatus" Visibility="Collapsed" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SystemFillColorCautionBrush}"/>
+                                    <TextBlock x:Name="FilterStatus" Visibility="Collapsed" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource SystemFillColorCautionBrush}"/>
                                 </StackPanel>
                             </Border>
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel Spacing="14">
-                                    <TextBlock Text="快捷指南" Style="{StaticResource SubtitleTextBlockStyle}"/>
+                                    <Grid>
+                                        <TextBlock Text="快捷指南" Style="{StaticResource SubtitleTextBlockStyle}" VerticalAlignment="Center"/>
+                                        <Button Content="默认键位练习" Click="PracticeClick" HorizontalAlignment="Right"/>
+                                    </Grid>
                                     <Grid ColumnSpacing="24" RowSpacing="12">
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                                         <Grid.RowDefinitions>
@@ -64,27 +67,27 @@
                                             <TextBlock Text="页面上下 / 左右滚动" Style="{StaticResource SecondaryTextStyle}"/>
                                         </StackPanel>
                                         <StackPanel Grid.Row="1" Spacing="2">
-                                            <TextBlock x:Name="GuideConfirmKey" Text="✕ / A" Style="{StaticResource BodyStrongTextBlockStyle}"/>
-                                            <TextBlock Text="确定（鼠标左键单击）" Style="{StaticResource SecondaryTextStyle}"/>
+                                            <TextBlock x:Name="GuideConfirmKey" TextWrapping="Wrap" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                                            <TextBlock Text="短按左键 · 长按右键" Style="{StaticResource SecondaryTextStyle}"/>
                                         </StackPanel>
                                         <StackPanel Grid.Row="1" Grid.Column="1" Spacing="2">
-                                            <TextBlock x:Name="GuideRightClickKey" Text="○ / B" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                                            <TextBlock x:Name="GuideRightClickKey" TextWrapping="Wrap" Style="{StaticResource BodyStrongTextBlockStyle}"/>
                                             <TextBlock Text="鼠标右键单击" Style="{StaticResource SecondaryTextStyle}"/>
                                         </StackPanel>
                                         <StackPanel Grid.Row="2" Spacing="2">
-                                            <TextBlock x:Name="GuideTriggerKey" Text="LT / RT · L2 / R2" Style="{StaticResource BodyStrongTextBlockStyle}"/>
-                                            <TextBlock Text="短按左键 · 长按右键 · 按住拨左摇杆拖动" Style="{StaticResource SecondaryTextStyle}"/>
+                                            <TextBlock Text="拖动" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                                            <TextBlock Text="按住任一左键并拨动左摇杆，松开按键释放" Style="{StaticResource SecondaryTextStyle}"/>
                                         </StackPanel>
                                         <StackPanel Grid.Row="2" Grid.Column="1" Spacing="2">
-                                            <TextBlock x:Name="GuideTaskViewKey" Text="LB / RB · L1 / R1" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                                            <TextBlock x:Name="GuideTaskViewKey" TextWrapping="Wrap" Style="{StaticResource BodyStrongTextBlockStyle}"/>
                                             <TextBlock Text="打开 / 关闭任务视图" Style="{StaticResource SecondaryTextStyle}"/>
                                         </StackPanel>
                                         <StackPanel Grid.Row="3" Spacing="2">
-                                            <TextBlock x:Name="GuideSnapKey" Text="△ / Y" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                                            <TextBlock x:Name="GuideSnapKey" TextWrapping="Wrap" Style="{StaticResource BodyStrongTextBlockStyle}"/>
                                             <TextBlock Text="开启或关闭控件吸附" Style="{StaticResource SecondaryTextStyle}"/>
                                         </StackPanel>
                                         <StackPanel Grid.Row="3" Grid.Column="1" Spacing="2">
-                                            <TextBlock x:Name="GuideShowWindowKey" Text="Menu / Options" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                                            <TextBlock x:Name="GuideShowWindowKey" TextWrapping="Wrap" Style="{StaticResource BodyStrongTextBlockStyle}"/>
                                             <TextBlock Text="打开 MagicJoystick 控制台" Style="{StaticResource SecondaryTextStyle}"/>
                                         </StackPanel>
                                         <StackPanel Grid.Row="4" Spacing="2">
@@ -101,6 +104,16 @@
                         </StackPanel>
 
                         <StackPanel x:Name="AppSettingsPanel" Visibility="Collapsed" Spacing="16">
+                            <Border Style="{StaticResource CardStyle}">
+                                <Grid ColumnSpacing="24">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="4">
+                                        <TextBlock Text="操作任务管理器等管理员窗口" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                                        <TextBlock x:Name="AccessDescription" Text="需要更高权限时可重启。仅本次生效，不更改自启动权限。" Style="{StaticResource SecondaryTextStyle}"/>
+                                    </StackPanel>
+                                    <Button x:Name="RestartAdmin" Grid.Column="1" Content="以管理员身份重启" Click="RestartAdminClick" VerticalAlignment="Center"/>
+                                </Grid>
+                            </Border>
                             <Border Style="{StaticResource CardStyle}">
                                 <Grid ColumnSpacing="24">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -231,49 +244,27 @@
                         <StackPanel x:Name="BindingsPanel" Visibility="Collapsed" Spacing="16">
                             <Grid ColumnSpacing="12">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                <TextBlock Text="按住主/副扳机并拨动左摇杆即可执行左键拖动。" Style="{StaticResource SecondaryTextStyle}" VerticalAlignment="Center"/>
+                                <TextBlock Text="每项最多绑定四个按键。每个按键只能用于一项功能。" Style="{StaticResource SecondaryTextStyle}" VerticalAlignment="Center"/>
                                 <Button Grid.Column="1" MinWidth="104" Content="恢复默认" Click="ResetBindingsClick"/>
                             </Grid>
                             <Border Style="{StaticResource CardStyle}">
-                                <Grid ColumnSpacing="20" RowSpacing="16">
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="210"/></Grid.ColumnDefinitions>
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
-                                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
-                                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
-                                    </Grid.RowDefinitions>
-                                    <TextBlock Text="确定（鼠标左键单击）" VerticalAlignment="Center"/>
-                                    <ComboBox x:Name="ConfirmChoice" Grid.Column="1" HorizontalAlignment="Stretch" SelectedIndex="{Binding ConfirmIndex, Mode=TwoWay}" AutomationProperties.Name="确定按键"/>
-
-                                    <TextBlock Grid.Row="1" Text="主扳机（左键 / 长按右键 / 拖动）" TextWrapping="Wrap" VerticalAlignment="Center"/>
-                                    <ComboBox x:Name="PrimaryTriggerChoice" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" SelectedIndex="{Binding PrimaryTriggerIndex, Mode=TwoWay}" AutomationProperties.Name="主扳机按键"/>
-
-                                    <TextBlock Grid.Row="2" Text="副扳机（左键 / 长按右键 / 拖动）" TextWrapping="Wrap" VerticalAlignment="Center"/>
-                                    <ComboBox x:Name="SecondaryTriggerChoice" Grid.Row="2" Grid.Column="1" HorizontalAlignment="Stretch" SelectedIndex="{Binding SecondaryTriggerIndex, Mode=TwoWay}" AutomationProperties.Name="副扳机按键"/>
-
-                                    <TextBlock Grid.Row="3" Text="独立右键单击" VerticalAlignment="Center"/>
-                                    <ComboBox x:Name="RightClickChoice" Grid.Row="3" Grid.Column="1" HorizontalAlignment="Stretch" SelectedIndex="{Binding RightClickIndex, Mode=TwoWay}" AutomationProperties.Name="独立右键按键"/>
-
-                                    <TextBlock Grid.Row="4" Text="主任务视图键" VerticalAlignment="Center"/>
-                                    <ComboBox x:Name="TaskViewChoice" Grid.Row="4" Grid.Column="1" HorizontalAlignment="Stretch" SelectedIndex="{Binding TaskViewIndex, Mode=TwoWay}" AutomationProperties.Name="主任务视图按键"/>
-
-                                    <TextBlock Grid.Row="5" Text="副任务视图键" VerticalAlignment="Center"/>
-                                    <ComboBox x:Name="SecondaryTaskViewChoice" Grid.Row="5" Grid.Column="1" HorizontalAlignment="Stretch" SelectedIndex="{Binding SecondaryTaskViewIndex, Mode=TwoWay}" AutomationProperties.Name="副任务视图按键"/>
-
-                                    <TextBlock Grid.Row="6" Text="吸附开关快捷键" VerticalAlignment="Center"/>
-                                    <ComboBox x:Name="ToggleSnapChoice" Grid.Row="6" Grid.Column="1" HorizontalAlignment="Stretch" SelectedIndex="{Binding ToggleSnapIndex, Mode=TwoWay}" AutomationProperties.Name="吸附开关按键"/>
-
-                                    <TextBlock Grid.Row="7" Text="打开控制台" VerticalAlignment="Center"/>
-                                    <ComboBox x:Name="ShowWindowChoice" Grid.Row="7" Grid.Column="1" HorizontalAlignment="Stretch" SelectedIndex="{Binding ShowWindowIndex, Mode=TwoWay}" AutomationProperties.Name="打开控制台按键"/>
-                                </Grid>
+                                <StackPanel x:Name="BindingRows" Spacing="16"/>
                             </Border>
                         </StackPanel>
 
                         <StackPanel x:Name="WhitelistPanel" Visibility="Collapsed" Spacing="16">
-                            <TextBlock Text="白名单应用获得焦点时，自动关闭吸附，保留自由移动与点击。应用全屏或获得焦点时，手柄无法唤起控制台。" Style="{StaticResource SecondaryTextStyle}"/>
+                            <TextBlock Text="白名单应用获得焦点时，暂停应用控件扫描和吸附，保留自由移动与点击。应用全屏或获得焦点时，手柄无法唤起控制台。" Style="{StaticResource SecondaryTextStyle}"/>
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel Spacing="14">
                                     <TextBlock Text="白名单应用" Style="{StaticResource SubtitleTextBlockStyle}"/>
+                                    <Grid ColumnSpacing="24">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <StackPanel Spacing="4">
+                                            <TextBlock Text="Steam 客户端" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                                            <TextBlock Text="包括 steam.exe 和 steamwebhelper.exe，避免商店和库页面卡顿。" Style="{StaticResource SecondaryTextStyle}"/>
+                                        </StackPanel>
+                                        <ToggleSwitch x:Name="FilterSteamSwitch" Grid.Column="1" Style="{StaticResource RowSwitchStyle}" AutomationProperties.Name="将 Steam 客户端加入白名单"/>
+                                    </Grid>
                                     <Grid ColumnSpacing="8">
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                         <TextBox x:Name="AppInput" PlaceholderText="输入进程名或路径（如 game.exe）" AutomationProperties.Name="添加禁用吸附的应用"/>

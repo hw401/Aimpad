@@ -28,7 +28,7 @@ try {
     if (Test-Path -LiteralPath $publishDir) { Remove-Item -LiteralPath $publishDir -Recurse -Force }
     dotnet publish src/MagicJoystick.App -c Release --no-restore --self-contained false -o $publishDir --nologo -m:1 "-p:Version=$Version"
     if ($LASTEXITCODE -ne 0) { throw 'Publish failed.' }
-    Copy-Item -LiteralPath README.md -Destination (Join-Path $publishDir 'README.md') -Force
+    Copy-Item -Path README*.md -Destination $publishDir -Force
     Copy-Item -LiteralPath docs -Destination $publishDir -Recurse -Force
     if ($SmokeTest) {
         $exePath = Join-Path $PSScriptRoot "$publishDir/MagicJoystick.exe"
@@ -39,11 +39,14 @@ try {
         New-Item -ItemType Directory -Path artifacts/validation -Force | Out-Null
         Move-Item -LiteralPath (Join-Path $publishDir 'smoke-test.json') -Destination artifacts/validation/smoke-test.json -Force
         Move-Item -LiteralPath (Join-Path $publishDir 'smoke-test.png') -Destination artifacts/validation/smoke-test.png -Force
+        Move-Item -LiteralPath (Join-Path $publishDir 'smoke-tutorial.png') -Destination artifacts/validation/smoke-tutorial.png -Force
         Move-Item -LiteralPath (Join-Path $publishDir 'smoke-settings.png') -Destination artifacts/validation/smoke-settings.png -Force
         Move-Item -LiteralPath (Join-Path $publishDir 'smoke-app-settings.png') -Destination artifacts/validation/smoke-app-settings.png -Force
         Move-Item -LiteralPath (Join-Path $publishDir 'smoke-help.png') -Destination artifacts/validation/smoke-help.png -Force
+        Move-Item -LiteralPath (Join-Path $publishDir 'smoke-conflict.png') -Destination artifacts/validation/smoke-conflict.png -Force
         Move-Item -LiteralPath (Join-Path $publishDir 'smoke-whitelist.png') -Destination artifacts/validation/smoke-whitelist.png -Force
         Move-Item -LiteralPath (Join-Path $publishDir 'smoke-trace.log') -Destination artifacts/validation/smoke-trace.log -Force
+        Get-ChildItem -Path $publishDir -Filter 'smoke-*' -File | Move-Item -Destination artifacts/validation -Force
     }
     Compress-Archive -Path $publishDir -DestinationPath $zipPath -Force
     Write-Host "Ready: $publishDir/MagicJoystick.exe ($zipPath)"

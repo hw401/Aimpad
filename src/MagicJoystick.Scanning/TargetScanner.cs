@@ -162,6 +162,8 @@ public sealed class TargetScanner : IDisposable
     private readonly UiaHostClient? focusHost;
     private readonly TargetScanner? shellScanner;
     private readonly ApplicationWindowMonitor? windowMonitor;
+    private readonly Func<nint, bool>? skipApplication;
+    private bool appSkipped;
     private readonly AutoResetEvent wake = new(false);
     private readonly ScanRefreshGate refresh = new();
     private readonly ConcurrentDictionary<nint, byte> dirtyTaskbars = new();
@@ -211,11 +213,13 @@ public sealed class TargetScanner : IDisposable
         }
     }
 
-    public TargetScanner(Action<ScanScope>? beforeScan = null, ScannerTestOptions? test = null) : this(false, beforeScan, test) { }
+    public TargetScanner(Action<ScanScope>? beforeScan = null, ScannerTestOptions? test = null,
+        Func<nint, bool>? skipApplication = null) : this(false, beforeScan, test, skipApplication) { }
 
-    private TargetScanner(bool shellOnly, Action<ScanScope>? beforeScan, ScannerTestOptions? test)
+    private TargetScanner(bool shellOnly, Action<ScanScope>? beforeScan, ScannerTestOptions? test, Func<nint, bool>? skipApplication = null)
     {
         this.shellOnly = shellOnly; this.beforeScan = beforeScan; this.test = test;
+        this.skipApplication = skipApplication;
         // Shell layout notifications stay in the Shell host. App focus and
         // property subscriptions survive a traversal host restart.
         host = new(true, message =>
@@ -530,7 +534,24 @@ public sealed class TargetScanner : IDisposable
                         Interlocked.Increment(ref refreshBatches); Volatile.Write(ref lastReason, reasons.ToString());
                         if (!shellOnly) { focusPending = true; focusAttempts = 0; focusRetryAt = 0; }
                     }
-                    if (changed || states.Count == 0 || shellOnly && ScanPolicy.ShouldRefreshShell(reasons)) SynchronizeRoots(Roots(foreground, attention), foreground);
+                    // Filtering only the cursor would still walk Steam's web UI and
+                    // receive its event stream. Pause both app workers, never Shell.
+                    if (skipApplication is not null && (changed || (reasons & ScanRefreshReason.Explicit) != 0))
+                    {
+                        var skip = foreground != 0 && skipApplication(foreground);
+                        if (skip != appSkipped) publishedPending = -1;
+                        appSkipped = skip;
+                        if (appSkipped)
+                        {
+                            if (!changed) host.Stop();
+                            focusHost!.Stop();
+                            states.Clear();
+                            attention = 0;
+                        }
+                    }
+                    if (appSkipped) focusPending = false;
+                    else if (changed || states.Count == 0 || shellOnly && ScanPolicy.ShouldRefreshShell(reasons))
+                        SynchronizeRoots(Roots(foreground, attention), foreground);
                     if (DrainChanges(foreground)) Publish(foreground);
                     if (shellOnly || reasons != ScanRefreshReason.None) ApplyRefresh(reasons, now);
                     if (shellOnly && (reasons & ScanRefreshReason.TaskbarLayout) != 0) Publish(foreground);
@@ -541,6 +562,7 @@ public sealed class TargetScanner : IDisposable
                         {
                             Interlocked.Increment(ref focusQueries);
                             attention = (nint)Send(focusHost!, new(0, "focus", Handle: test?.Attention?.Invoke() ?? 0, Foreground: foreground), foreground).Attention;
+                            if (attention != 0 && skipApplication?.Invoke(attention) == true) attention = 0;
                             focusPending = false; focusAttempts = 0;
                             SynchronizeRoots(Roots(foreground, attention), foreground);
                         }
@@ -788,7 +810,7 @@ public sealed class TargetScanner : IDisposable
         foreach (var state in states.Values)
             if (state.Published is { } root) roots[index++] = root;
         var now = Environment.TickCount64;
-        var status = (shellOnly ? "桌面 / 任务栏" : "App") + $" · {count} 个控件" +
+        var status = appSkipped ? "App · 白名单已暂停扫描" : (shellOnly ? "桌面 / 任务栏" : "App") + $" · {count} 个控件" +
             (pending > 0 ? $" · {pending} 个区域继续扫描" : " · 已就绪") + (skipped > 0 ? $" · 已跳过 {skipped} 个异常节点" : "");
         Volatile.Write(ref ownSnapshot, new(roots, now, foreground, status)); PublishCombined();
     }

@@ -11,13 +11,14 @@ internal static class RetryCheck
         var foreground = 11L; var attention = 0L;
         var pids = new HashSet<int>();
         var failures = new System.Collections.Concurrent.ConcurrentQueue<ScanFailureDiagnostic>();
-        TargetScanner Create(string behavior, int timeout = 1500, Func<ScanRoot, int, string>? dynamic = null) => new(test: new(
+        TargetScanner Create(string behavior, int timeout = 1500, Func<ScanRoot, int, string>? dynamic = null,
+            Func<nint, bool>? skipApp = null) => new(test: new(
             () => (nint)Interlocked.Read(ref foreground),
             (shell, fg, extra) => shell ? new[] { new ScanRoot(22, 22, ScanScope.Desktop), new ScanRoot(33, 33, ScanScope.Taskbar) } :
                 extra == 0 || extra == fg ? new[] { new ScanRoot(fg, fg, ScanScope.Foreground) } :
                 new[] { new ScanRoot(fg, fg, ScanScope.Foreground), new ScanRoot(extra, extra, ScanScope.Attention) },
             (root, start) => dynamic?.Invoke(root, start) ?? (ScanPolicy.IsShellScope(root.Scope) || root.Scope == ScanScope.Attention ? "success" : behavior),
-            timeout, failures.Enqueue, () => (nint)Interlocked.Read(ref attention)));
+            timeout, failures.Enqueue, () => (nint)Interlocked.Read(ref attention)), skipApplication: skipApp);
         void Track(TargetScanner scanner)
         {
             var d = scanner.Diagnostics;
@@ -42,6 +43,32 @@ internal static class RetryCheck
             catch (Exception ex) { failed++; checks.Add(new { Name = name, Passed = false, Error = ex.Message }); Console.WriteLine("FAIL " + name + ": " + ex.Message); }
         }
         static void Require(bool value, string message) { if (!value) throw new Exception(message); }
+        await Check("白名单跳过前台窗口和焦点查询，保留 Shell，切回后恢复", async () =>
+        {
+            var skip = 1;
+            using var scanner = Create("success", skipApp: hwnd => hwnd == 12 && Volatile.Read(ref skip) != 0);
+            await Until(scanner, () => App(scanner)?.Complete == true && scanner.Diagnostics.TaskbarScanPasses > 0);
+            Interlocked.Exchange(ref foreground, 12);
+            scanner.NotifyForegroundWindow(12);
+            await Until(scanner, () => scanner.Snapshot.Foreground == 12 && App(scanner) is null);
+            var before = scanner.Diagnostics;
+            scanner.RequestRefresh(ScanRefreshReason.Input | ScanRefreshReason.Focus);
+            await Until(scanner, () => scanner.Diagnostics.RefreshBatches > before.RefreshBatches);
+            var after = scanner.Diagnostics;
+            Require(after.FocusQueries == before.FocusQueries && after.AppScanPasses == before.AppScanPasses &&
+                after.AppHostProcessId == 0 && after.FocusHostProcessId == 0 &&
+                after.ShellHostProcessId != 0 && before.ShellHostProcessId == after.ShellHostProcessId,
+                "Excluded window was scanned or Shell was interrupted");
+            Volatile.Write(ref skip, 0);
+            scanner.RequestRefresh();
+            await Until(scanner, () => App(scanner) is { Complete: true, Foreground: 12 });
+            Volatile.Write(ref skip, 1);
+            scanner.RequestRefresh();
+            await Until(scanner, () => App(scanner) is null);
+            Interlocked.Exchange(ref foreground, 11);
+            scanner.NotifyForegroundWindow(11);
+            await Until(scanner, () => App(scanner) is { Complete: true, Foreground: 11 });
+        });
         await Check("未知类型与空名称使用 Undefined，仍返回可用目标", async () =>
         {
             using var scanner = Create("undefined"); await Until(scanner, () => App(scanner)?.Complete == true);

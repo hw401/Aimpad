@@ -9,7 +9,7 @@ using MagicJoystick.Scanning;
 namespace MagicJoystick.App;
 
 // Native click-through, non-activating per-pixel alpha overlay that renders a
-// semi-transparent black ring around the cursor during smooth snap glides.
+// dark ring with a contrasting outer edge during smooth snap glides.
 internal sealed class SnapRingOverlay : IDisposable
 {
     private const uint WsPopup = 0x80000000;
@@ -89,6 +89,10 @@ internal sealed class SnapRingOverlay : IDisposable
                 g.FillEllipse(fill, rect);
             using (var halo = new Pen(Color.FromArgb((int)Math.Round(48 * alpha), 0, 0, 0), haloPx))
                 g.DrawEllipse(halo, rect);
+            var outlinePx = strokePx * 0.55f;
+            var outset = (strokePx + outlinePx) / 2f;
+            using (var outline = new Pen(Color.FromArgb((int)Math.Round(230 * alpha), Color.White), outlinePx))
+                g.DrawEllipse(outline, RectangleF.Inflate(rect, outset, outset));
             using (var ring = new Pen(Color.FromArgb((int)Math.Round(168 * alpha), 0, 0, 0), strokePx))
                 g.DrawEllipse(ring, rect);
             g.Flush();

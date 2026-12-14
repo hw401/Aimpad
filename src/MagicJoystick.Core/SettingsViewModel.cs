@@ -75,27 +75,17 @@ public sealed class SettingsViewModel(Settings settings) : INotifyPropertyChange
         }
     }
 
-    private static int ToIndex(GamepadButton button) => Math.Max(0, Array.IndexOf(ButtonOptions, button));
-    private static GamepadButton FromIndex(int index) => index >= 0 && index < ButtonOptions.Length ? ButtonOptions[index] : GamepadButton.None;
-
-    public int ConfirmIndex { get => ToIndex(settings.Bindings.Confirm); set { var b = FromIndex(value); if (b != settings.Bindings.Confirm) Commit(() => settings.Bindings.Confirm = b); } }
-    public int PrimaryTriggerIndex { get => ToIndex(settings.Bindings.PrimaryTrigger); set { var b = FromIndex(value); if (b != settings.Bindings.PrimaryTrigger) Commit(() => settings.Bindings.PrimaryTrigger = b); } }
-    public int SecondaryTriggerIndex { get => ToIndex(settings.Bindings.SecondaryTrigger); set { var b = FromIndex(value); if (b != settings.Bindings.SecondaryTrigger) Commit(() => settings.Bindings.SecondaryTrigger = b); } }
-    public int RightClickIndex { get => ToIndex(settings.Bindings.RightClick); set { var b = FromIndex(value); if (b != settings.Bindings.RightClick) Commit(() => settings.Bindings.RightClick = b); } }
-    public int TaskViewIndex { get => ToIndex(settings.Bindings.TaskView); set { var b = FromIndex(value); if (b != settings.Bindings.TaskView) Commit(() => settings.Bindings.TaskView = b); } }
-    public int SecondaryTaskViewIndex { get => ToIndex(settings.Bindings.SecondaryTaskView); set { var b = FromIndex(value); if (b != settings.Bindings.SecondaryTaskView) Commit(() => settings.Bindings.SecondaryTaskView = b); } }
-    public int ToggleSnapIndex { get => ToIndex(settings.Bindings.ToggleSnap); set { var b = FromIndex(value); if (b != settings.Bindings.ToggleSnap) Commit(() => settings.Bindings.ToggleSnap = b); } }
-    public int ShowWindowIndex { get => ToIndex(settings.Bindings.ShowWindow); set { var b = FromIndex(value); if (b != settings.Bindings.ShowWindow) Commit(() => settings.Bindings.ShowWindow = b); } }
+    public bool TryBind(BindingAction action, int slot, GamepadButton button, bool replace = false)
+    {
+        if (!settings.Bindings.TryAssign(action, slot, button, replace)) return false;
+        SettingChanged?.Invoke(nameof(Settings.Bindings));
+        return true;
+    }
 
     public void ResetBindings()
     {
-        settings.Bindings.ResetDefaults();
-        foreach (var name in new[]
-        {
-            nameof(ConfirmIndex), nameof(PrimaryTriggerIndex), nameof(SecondaryTriggerIndex),
-            nameof(RightClickIndex), nameof(TaskViewIndex), nameof(SecondaryTaskViewIndex), nameof(ToggleSnapIndex), nameof(ShowWindowIndex)
-        }) PropertyChanged?.Invoke(this, new(name));
-        SettingChanged?.Invoke("Bindings");
+        settings.Bindings = new();
+        SettingChanged?.Invoke(nameof(Settings.Bindings));
     }
 
     public void NotifySnapEnabledChanged()

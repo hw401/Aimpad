@@ -1,6 +1,6 @@
 # MagicJoystick 技术说明
 
-[返回项目首页](../README.md)
+[返回项目首页](../README.md) · [繁體中文](../README.zh-TW.md) · [English](../README.en.md) · [日本語](../README.ja.md) · [한국어](../README.ko.md)
 
 ## 界面与输入
 
@@ -8,8 +8,16 @@
 
 - 窗口使用 `NavigationView`、`InfoBar`、系统明暗主题、可用时的 Mica 背景，以及 Windows App SDK `AppWindow` 管理尺寸与显示状态。
 - C# / .NET 10，使用 `DispatcherQueueTimer` 轮询，通过 HWND 子类处理 Raw Input，窗口隐藏后继续接收手柄输入。
-- 原有 `%LOCALAPPDATA%\MagicJoystick\settings.json` 格式保持兼容。界面绑定通过 `INotifyPropertyChanged` 更新输入引擎共用的设置对象。
+- `SnapRingOverlay` 为独立的分层穿透无焦点窗口（`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE`），在深色吸附圆圈外围叠加白色外描边（线宽 `0.55 × strokePx`、透明度 `230`），保证深色或黑色背景下的清晰度。
+- `%LOCALAPPDATA%\MagicJoystick\settings.json` 当前为 `SchemaVersion = 2`，保持对旧版配置的兼容迁移。界面绑定通过 `INotifyPropertyChanged` 更新输入引擎共用的设置对象。
 - 窗口及页面不再使用 WPF。底层仍引用 .NET Desktop Framework 中的托管 UI Automation，以及 WinForms 的托盘和显示器 API，因此仍需 Desktop Runtime。
+
+## 键位绑定、统一左键手势与新手练习
+
+- **四槽位键位架构（`ButtonBindings` / `SchemaVersion = 2`）**：五项可绑定操作（`LeftClick`、`RightClick`、`TaskView`、`ToggleSnap`、`ShowWindow`）各自拥有 4 个按键槽位（`SlotCount = 4`）。`ButtonBindingsConverter` 显式保留磁盘上的空槽位（`0`），并在读取旧版标量字段（`Confirm`、`PrimaryTrigger`、`SecondaryTrigger`、`TaskView`、`SecondaryTaskView` 等）时无损迁移为 4 槽位数组，确保用户设定优先于默认值且不存在一案多绑。
+- **按键冲突处理**：每个物理按键仅能归属一项操作（`OwnerOf` / `TryAssign`）。在「键位设置」（`MainWindow.Bindings.cs`）中选择已被占用的按键时，先保持原设定生效并弹出「按键冲突」`ContentDialog`，明确展示「所选按键」「原有功能」「新的功能」，由用户选择「保留原有设定」（默认关闭）或「使用新设定」（`replace: true`，自动清空原槽位并转移绑定）。
+- **统一左键手势（`TriggerGesture`）**：`InputEngine` 聚合所有绑定到 `LeftClick` 槽位的最大按压值（`bindings.Pressure(BindingAction.LeftClick, state)`，按下阈值 `≥ 0.25`、释放阈值 `≤ 0.12`），统一驱动单个 `TriggerGesture` 状态机。无论使用哪一个已绑定的左键（支持按住期间多键无缝交接），短按松开均触发左键单击；左摇杆回中按住满 `LongPressMs`（默认 480 ms，可调 250–1200 ms）触发一次右键单击且松开不重复左键；长按触发前拨动左摇杆立即进入左键拖动（`MouseButton(false, true)`），松开按键释放。吸附滑行期间按下点击会先调用 `CompleteSnapImmediately()` 落位再注入点击。
+- **沙盒五步新手练习（`TutorialSession` / `TutorialView`）**：首次启动时在主窗口内展示五步交互式练习（左摇杆吸附 → 十字键切换 → 轻按左键 → 长按右键 → 按住拖动）。`TutorialSession` 在一维私有沙盒中实现 `IDesktopInput` 并复用真实 `InputEngine`（共享吸附选择、滑行、长按阈值和回中互锁），全程不调用 `SendInput`、不触碰真实文件。支持手柄与键盘（`A/D/F/J/Esc`）练习，可随时跳过或通过「概览 → 默认键位练习」重练。首次启动将开机自启动询问推迟到练习完成或跳过之后；从旧版本升级、缺少 `TutorialCompleted` 字段的配置文件默认视为已完成，避免打断老用户。
 
 ## 摇杆惯性
 
@@ -19,13 +27,13 @@ v0.7 将右摇杆满推时的默认滚动速度从 9 提高到 13.5 格/秒，�
 
 - **惯性光标**让左摇杆自由移动时逐渐加速，松开后短暂滑行。吸附接管时清除移动余速，拖动时保持直接控制，方便精确落点。
 - **惯性滚动**让右摇杆的纵向和横向滚动平滑加速，松开后逐渐减速。反向拨动或切换滚动轴时立即响应新方向。
-- 切换前台窗口或断开手柄会清除剩余惯性。
+- 切换前台窗口时调用 `InputEngine.ForegroundChanged()` 清除剩余惯性、取消未完成的吸附滑行并重置捕获和十字键连发状态；断开手柄同样会重置状态。
 
 ## 控件导航
 
 - **左摇杆**默认搜索半角为 25°，触发距离为 80 逻辑像素，随显示器 DPI 缩放。搜索范围内依次优先选择正前方射线命中的控件、横向偏移不超过 6 逻辑像素的控件及其他候选。无目标时自由移动。
 - **十字键**支持八方向，默认搜索半角为 15°。优先选择正前方射线命中的控件，其余按偏角由小到大分为三档，默认分界为 5°、10°、15°。没有固定吸附半径，但为避免跳过太多控件，超过最近可见候选边缘距离 3 倍的控件不参与本次选择。无目标时光标不动。
-- 两种输入均以光标到控件矩形最近点的距离 d 和偏角 θ 判断搜索范围。正前方按射线命中距离排序，其他同档候选按 `d × (1 + k × sin²θ)` 从小到大排序。摇杆权重为 4，十字键权重为 12。两者共用 70–180 ms 的平滑滑行和圆圈动效，滑行中点击会先精确落位。
+- 两种输入均以光标到控件矩形最近点的距离 d 和偏角 θ 判断搜索范围。正前方按射线命中距离排序，其他同档候选按 `d × (1 + k × sin²θ)` 从小到大排序。摇杆权重为 4，十字键权重为 12。两者共用 70–180 ms 的平滑滑行和白边圆圈动效（`SnapRingOverlay`），滑行中点击会先精确落位。
 - 在“导航设置”中可独立调整两种输入的搜索半角，十字键分档按新半角等分。升级到 v0.8.3 时，v0.8.2 的摇杆半角 20° 和更早版本的 30° 按原默认值迁移到 25°，其他值保持不变。此后手动选择的 20° 或 30° 会保留。
 - **嵌套控件处理**：缓存过滤自动抑制已包含可交互子控件的巨型容器（`Pane` / `Group` / `Document` 或超大容器，空容器仍保留）并合并面积重叠 ≥ 85% 的父子套壳；共边或内边距容差（16 逻辑像素）内优先吸附内层小控件；大控件采用进入边安全内缩落点，若父控件中心被子控件覆盖则自动避让。
 
@@ -34,6 +42,12 @@ v0.7 将右摇杆满推时的默认滚动速度从 9 提高到 13.5 格/秒，�
 - 扫描范围固定为**前台窗口、Windows 桌面图标区、主/副显示器任务栏**，不再按鼠标所在窗口扩展到其他后台应用，也不遍历 UIA 桌面根节点。当前获得焦点的开始菜单、搜索、任务视图等 Shell 界面，以及前台窗口的焦点弹出层，作为当前活动界面纳入范围。
 - 以交互能力为主要过滤依据：支持按钮、链接、编辑框、组合框、菜单项、滑块、复选框、列表项和树节点等；Pane / Group / Document 若具有调用、选择、切换、展开、数值或可聚焦文本交互能力，也可参与吸附。普通不可操作容器和顶层 Window 不作为吸附目标。屏幕外、禁用及中心被其他顶层窗口遮挡的目标仍会被过滤。
 - 没有名称或 `ControlType` 的节点使用 `Undefined` 名称回退；未知类型先作为可交互候选，仍检查可见性、启用状态、尺寸及遮挡，避免空引用异常中断扫描。
+
+## 应用白名单与权限处理
+
+- **白名单与 Steam 默认过滤（`AppFilterPolicy`）**：支持按进程名、可执行文件路径、手动添加或自动识别的游戏目录过滤，并内置默认开启的 `FilterSteam` 开关（匹配 `steam.exe` 和 `steamwebhelper.exe`），可在「应用白名单」中单独关闭。
+- **跳过前景应用 UIA 扫描**：`TargetScanner` 通过 `skipApplication` 回调在前景窗口命中白名单时停止 App 遍历进程和焦点/事件订阅进程、清空当前应用扫描根并跳过焦点查询（状态显示 `App · 白名单已暂停扫描`），同时保持 Shell（桌面与任务栏）扫描正常工作。白名单应用处于前台时禁用控件吸附与手柄唤起控制台（`WindowShortcut`），保留左摇杆自由移动、点击和滚动。
+- **任务管理器权限检测与会话级提权（`InputAccess`）**：仅在前台切换至任务管理器（`Taskmgr`）且当前进程未提权时，通过 `OpenProcess` / `OpenProcessToken` / `GetTokenInformation(TokenElevation)` 检查目标权限。若任务管理器权限更高或无法确认，主窗口顶部 `InfoBar` 显示提示并在本次运行中发出一次托盘气泡通知。用户可在「应用设置」点击「以管理员身份重启」或通过托盘右键菜单「以管理员身份重启（仅本次）」以 `runas` + `--restart-admin` 手动触发 UAC 提权重启（绝不在切窗时自动弹窗，也不更改自启动权限）。`App.xaml.cs` 处理高权限实例占用桌面互斥体时的 `UnauthorizedAccessException`，并在 `--restart-admin` 交接期间等待旧进程释放互斥体（最多 10 秒）。手柄无法操作 Windows UAC 安全桌面。
 
 ## 进程隔离与节点重试
 
@@ -74,13 +88,13 @@ v0.7 将右摇杆满推时的默认滚动速度从 9 提高到 13.5 格/秒，�
 
 ```powershell
 .\build.ps1
-# 可选：指定版本号（默认读取 Directory.Build.props 中的 <Version>，当前为 0.8.3）
-.\build.ps1 -Version 0.8.3
-# 可选：启动后自动检查五个页面、原生 API / UIA / 双向绑定，不注入鼠标或键盘输入
+# 可选：指定版本号（默认读取 Directory.Build.props 中的 <Version>，当前为 0.9）
+.\build.ps1 -Version 0.9
+# 可选：启动后自动检查五个页面、按键冲突对话框、默认键位练习、原生 API / UIA / 双向绑定，不注入鼠标或键盘输入
 .\build.ps1 -SmokeTest
 ```
 
-发布目录为 `artifacts\MagicJoystick-v<版本号>`，压缩包为 `artifacts\MagicJoystick-v<版本号>.zip`。新版本同步更新 `Directory.Build.props` 和 `app.manifest` 中的版本号，目录和压缩包均不附加后缀。Windows App SDK 采用 self-contained 部署，.NET 采用依赖 Desktop Runtime 的部署。启动验证 JSON 和五页截图放在 `artifacts\validation`。
+发布目录为 `artifacts\MagicJoystick-v<版本号>`，压缩包为 `artifacts\MagicJoystick-v<版本号>.zip`，并同步打包五语言说明文档（`README.md`、`README.zh-TW.md`、`README.en.md`、`README.ja.md`、`README.ko.md`）及 `docs\` 目录。新版本同步更新 `Directory.Build.props` 和 `app.manifest` 中的版本号，目录和压缩包均不附加后缀。Windows App SDK 采用 self-contained 部署，.NET 采用依赖 Desktop Runtime 的部署。启动验证 JSON、五页截图及 `smoke-tutorial.png`、`smoke-conflict.png` 等诊断输出会移入 `artifacts\validation`，不打入发布压缩包。
 
 核心测试是不依赖第三方包的可执行测试程序，通过退出码报告失败：
 
@@ -94,11 +108,11 @@ dotnet run --project tests/MagicJoystick.Tests -c Release
 dotnet run --project tools/MagicJoystick.Diagnostics -c Release --no-build -- --benchmark
 ```
 
-项目结构：`src/MagicJoystick.Core` 为几何选择、手势、输入状态机、节点重试策略及设置绑定适配器，`src/MagicJoystick.Scanning` 为共享的 UIA 扫描、协议、事件订阅、窗口生命周期监听与进程隔离客户端，`src/MagicJoystick.App` 为 WinUI 3、Raw Input、XInput 与 SendInput，`src/MagicJoystick.UiaHost` 为可回收的 UIA 扫描/焦点执行器，`tests/MagicJoystick.Tests` 为不产生系统输入的测试。
+项目结构：`src/MagicJoystick.Core` 为几何选择、统一左键手势、输入状态机、四槽位键位绑定（`ButtonBindings`）、沙盒练习（`TutorialSession`）、过滤策略、节点重试策略及设置绑定适配器，`src/MagicJoystick.Scanning` 为共享的 UIA 扫描、协议、事件订阅、窗口生命周期监听与进程隔离客户端，`src/MagicJoystick.App` 为 WinUI 3、键位冲突弹窗、新手练习视图（`TutorialView`）、白边吸附环（`SnapRingOverlay`）、权限检测（`InputAccess`）、Raw Input、XInput 与 SendInput，`src/MagicJoystick.UiaHost` 为可回收的 UIA 扫描/焦点执行器，`tests/MagicJoystick.Tests` 为不产生系统输入的测试。
 
 ### 诊断命令
 
-重试与进程回收验证：`dotnet run --project tools/MagicJoystick.Diagnostics -c Release -- --verify-retry artifacts/diagnostics/node-retry.json`。真实子进程和 IPC 使用与生产相同的节点遍历/重试引擎，注入未知类型、异常、不返回、崩溃和恢复期间结构变化，检查每节点两次上限、后续节点继续、独立焦点发现、窗口切换、Shell 隔离和退出清理。测试提供者不代表微信等第三方软件的实机验收。
+重试与进程回收验证：`dotnet run --project tools/MagicJoystick.Diagnostics -c Release -- --verify-retry artifacts/diagnostics/node-retry.json`。真实子进程和 IPC 使用与生产相同的节点遍历/重试引擎，注入未知类型、异常、不返回、崩溃和恢复期间结构变化，检查每节点两次上限、后续节点继续、独立焦点发现、窗口切换、白名单暂停 App/Focus 扫描同时保留 Shell、Shell 隔离和退出清理。测试提供者不代表微信等第三方软件的实机验收。
 
 扫描线程隔离验证：`dotnet run --project tools/MagicJoystick.Diagnostics -c Release -- --verify-isolation artifacts/diagnostics/scanner-isolation.json`。测试主动阻塞桌面扫描，确认 App 仍能发布完整结果，再确认焦点/Task View 刷新请求不重扫桌面/任务栏；不注入输入。启动测试还会创建、关闭一个自身的测试窗口，验证真实窗口生命周期触发刷新。
 

@@ -52,6 +52,8 @@ public sealed partial class MainWindow : Window
     private System.Drawing.Icon? trayIcon;
     private bool ready, closed;
     private bool exitRequested, updatingStartup;
+    private TutorialView? tutorial;
+    private bool practicing;
     private string? startupError;
     private const string TrayMessage = "Magic Joystick已最小化到托盘";
     private double lastTick, lastUi;
@@ -92,7 +94,14 @@ public sealed partial class MainWindow : Window
         if (MicaController.IsSupported()) SystemBackdrop = new MicaBackdrop();
         else Root.Background = (Brush)Application.Current.Resources["ApplicationPageBackgroundThemeBrush"];
         ResizeAndCenter();
-        scanner = new TargetScanner();
+        filterSnapshot = CopyFilter();
+        scanner = new TargetScanner(skipApplication: window => IsFiltered(window, out _));
+        FilterSteamSwitch.IsOn = settings.FilterSteam;
+        FilterSteamSwitch.Toggled += (_, _) =>
+        {
+            settings.FilterSteam = FilterSteamSwitch.IsOn;
+            model.NotifyWhitelistChanged();
+        };
         SmokeTrace("Scanner started");
         desktop.Changed = () => scanner.RequestRefresh(ScanRefreshReason.Input);
         timer = DispatcherQueue.CreateTimer();
@@ -114,36 +123,6 @@ public sealed partial class MainWindow : Window
         SmokeTrace("Native initialization finished");
     }
 
-    private void PopulateButtonChoices()
-    {
-        foreach (var box in new[]
-        {
-            ConfirmChoice, PrimaryTriggerChoice, SecondaryTriggerChoice,
-            RightClickChoice, TaskViewChoice, SecondaryTaskViewChoice, ToggleSnapChoice, ShowWindowChoice
-        })
-        {
-            box.ItemsSource = SettingsViewModel.ButtonLabels;
-        }
-    }
-
-    private void UpdateGuideLabels()
-    {
-        var b = settings.Bindings;
-        GuideConfirmKey.Text = SettingsViewModel.LabelOf(b.Confirm);
-        GuideRightClickKey.Text = SettingsViewModel.LabelOf(b.RightClick);
-        GuideSnapKey.Text = SettingsViewModel.LabelOf(b.ToggleSnap);
-        GuideShowWindowKey.Text = SettingsViewModel.LabelOf(b.ShowWindow);
-        GuideTriggerKey.Text = FormatPair(b.PrimaryTrigger, b.SecondaryTrigger);
-        GuideTaskViewKey.Text = FormatPair(b.TaskView, b.SecondaryTaskView);
-    }
-
-    private static string FormatPair(GamepadButton a, GamepadButton b)
-    {
-        if (a == GamepadButton.None && b == GamepadButton.None) return "未绑定";
-        if (b == GamepadButton.None || a == b) return SettingsViewModel.LabelOf(a);
-        if (a == GamepadButton.None) return SettingsViewModel.LabelOf(b);
-        return SettingsViewModel.LabelOf(a) + " / " + SettingsViewModel.LabelOf(b);
-    }
 
     private void RefreshWhitelistUi()
     {
@@ -163,8 +142,6 @@ public sealed partial class MainWindow : Window
                 DisabledAppsList.Children.Add(CreateRemovableRow(app, () =>
                 {
                     settings.DisabledApps.Remove(app);
-                    InvalidateFilterCache();
-                    RefreshWhitelistUi();
                     model.NotifyWhitelistChanged();
                 }));
         }
@@ -174,8 +151,6 @@ public sealed partial class MainWindow : Window
             GameFoldersList.Children.Add(CreateRemovableRow(folder, () =>
             {
                 settings.GameFolders.Remove(folder);
-                InvalidateFilterCache();
-                RefreshWhitelistUi();
                 model.NotifyWhitelistChanged();
             }));
 
@@ -200,7 +175,15 @@ public sealed partial class MainWindow : Window
         return row;
     }
 
-    private void InvalidateFilterCache() => cachedFilterWindow = -1;
+    // Publish immutable copies of the two editable lists to the scanner thread.
+    private volatile Settings filterSnapshot;
+    private Settings CopyFilter() => new()
+    {
+        DisabledApps = [.. settings.DisabledApps],
+        GameFolders = [.. settings.GameFolders],
+        FilterSteam = settings.FilterSteam,
+        AutoDetectGameFolders = settings.AutoDetectGameFolders
+    };
 
     private void ResizeAndCenter()
     {
@@ -227,6 +210,7 @@ public sealed partial class MainWindow : Window
         try { controllers = new Controllers(handle); }
         catch (Win32Exception ex) { startupWarnings.Add(ex.Message); }
         trayMenu.Items.Add("打开设置", null, (_, _) => DispatcherQueue.TryEnqueue(RestoreWindow));
+        InitializeInputAccess();
         traySnap.Click += (_, _) => DispatcherQueue.TryEnqueue(() =>
         {
             if (!closed) model.SnapEnabled = !model.SnapEnabled;
@@ -295,12 +279,12 @@ public sealed partial class MainWindow : Window
     private bool IsFiltered(nint window, out string? name)
     {
         (name, var path) = window != 0 ? NativeWindows.TryGetProcessInfo(window) : (null, null);
-        return AppFilterPolicy.IsSnapDisabled(name, path, settings, detectedGameFolders);
+        return AppFilterPolicy.IsSnapDisabled(name, path, filterSnapshot, detectedGameFolders);
     }
 
     private bool HasFilteredFullscreen()
     {
-        if (settings.DisabledApps.Count == 0 && settings.GameFolders.Count == 0 &&
+        if (!settings.FilterSteam && settings.DisabledApps.Count == 0 && settings.GameFolders.Count == 0 &&
             (!settings.AutoDetectGameFolders || detectedGameFolders.Length == 0)) return false;
         var blocked = false;
         NativeWindows.EnumWindows((window, parameter) =>
@@ -322,18 +306,35 @@ public sealed partial class MainWindow : Window
         var id = "";
         var name = "手柄输入未初始化";
         if (controllers is not null) connected = controllers.Poll(settings.PreferredController, out state, out id, out name);
-        if (id != controllerId) { engine.Reset(); windowShortcut.Reset(); controllerId = id; }
+        if (id != controllerId) { engine.Reset(); windowShortcut.Reset(); tutorial?.Pause(); controllerId = id; }
         var foreground = NativeWindows.GetForegroundWindow();
         if (foreground != cachedFilterWindow)
         {
-            engine.StopMomentum();
+            engine.ForegroundChanged();
             cachedFilterWindow = foreground;
             desktopHasFocus = ScanRoots.DesktopHasFocus(foreground);
             cachedSnapDisabled = IsFiltered(foreground, out var procName);
+            UpdateInputAccess(foreground, procName);
             filterMessage = cachedSnapDisabled ? $"当前应用（{procName ?? "未知"}）命中白名单，已禁用吸附和手柄唤起控制台" : null;
         }
         scanner.NotifyForegroundWindow(foreground);
-        if (connected && !smokeTest) HandleWindowShortcut(windowShortcut, state, settings.Bindings.ShowWindow, cachedSnapDisabled);
+        if (tutorial is not null && !smokeTest)
+        {
+            if (practicing != (foreground == handle))
+            {
+                practicing = foreground == handle;
+                ResetInputForLesson();
+                tutorial.Pause();
+            }
+            if (practicing)
+            {
+                tutorial.Tick(connected ? state : default, now, dt);
+                return;
+            }
+        }
+        if (connected && !smokeTest && taskManagerRestricted && !accessNotified)
+            NotifyInputAccess();
+        if (connected && !smokeTest) HandleWindowShortcut(windowShortcut, state, settings.Bindings[BindingAction.ShowWindow], cachedSnapDisabled);
         var snapAllowed = !cachedSnapDisabled;
         if (connected && !smokeTest)
         {
@@ -354,7 +355,7 @@ public sealed partial class MainWindow : Window
         lastUi = now;
         var action = connected ? engine.LastAction : "等待连接 Xbox / DualSense 手柄";
         var scan = scanner.Snapshot.Status;
-        var warning = startupError ?? desktop.Error ?? saveWarning ?? (startupWarnings.Count > 0 ? string.Join(" ", startupWarnings) : null);
+        var warning = accessWarning ?? startupError ?? desktop.Error ?? saveWarning ?? (startupWarnings.Count > 0 ? string.Join(" ", startupWarnings) : null);
         if (name != lastStatus.Controller) ControllerStatus.Text = name;
         if (action != lastStatus.Action) ActionStatus.Text = action;
         if (scan != lastStatus.Scan) ScanStatus.Text = scan;
@@ -399,6 +400,7 @@ public sealed partial class MainWindow : Window
 
     private void InitializeStartup()
     {
+        if (!smokeTest) Root.Loaded += FirstRun;
         try
         {
             StartupSwitch.IsOn = !smokeTest && StartupRegistration.Load();
@@ -410,7 +412,49 @@ public sealed partial class MainWindow : Window
             return;
         }
         StartupSwitch.Toggled += StartupToggled;
-        if (!smokeTest && !settings.StartupPrompted && !StartupSwitch.IsOn) Root.Loaded += AskAboutStartup;
+    }
+
+    private void FirstRun(object sender, RoutedEventArgs args)
+    {
+        Root.Loaded -= FirstRun;
+        if (!settings.TutorialCompleted) ShowTutorial();
+        else AskAboutStartup();
+    }
+
+    private void PracticeClick(object sender, RoutedEventArgs args) => ShowTutorial();
+
+    private void ResetInputForLesson()
+    {
+        engine.Reset();
+        windowShortcut.Reset();
+        snapRing?.Hide();
+    }
+
+    private void ShowTutorial()
+    {
+        if (tutorial is not null) return;
+        ResetInputForLesson();
+        Navigation.Visibility = Visibility.Collapsed;
+        tutorial = new TutorialView();
+        tutorial.Finished += FinishTutorial;
+        Grid.SetRow(tutorial, 1);
+        Root.Children.Add(tutorial);
+    }
+
+    private void FinishTutorial()
+    {
+        if (tutorial is null) return;
+        tutorial.Finished -= FinishTutorial;
+        Root.Children.Remove(tutorial);
+        tutorial = null;
+        practicing = false;
+        ResetInputForLesson();
+        Navigation.Visibility = Visibility.Visible;
+        if (smokeTest || settings.TutorialCompleted) return;
+        settings.TutorialCompleted = true;
+        SaveSettings();
+        // Let Esc or the final controller press finish before opening a dialog.
+        DispatcherQueue.TryEnqueue(AskAboutStartup);
     }
 
     private ContentDialog StartupDialog() => new()
@@ -423,9 +467,9 @@ public sealed partial class MainWindow : Window
         DefaultButton = ContentDialogButton.Close
     };
 
-    private async void AskAboutStartup(object sender, RoutedEventArgs args)
+    private async void AskAboutStartup()
     {
-        Root.Loaded -= AskAboutStartup;
+        if (closed || exitRequested || settings.StartupPrompted || !StartupSwitch.IsEnabled || StartupSwitch.IsOn) return;
         var choice = await StartupDialog().ShowAsync();
         if (closed || exitRequested) return;
         if (choice == ContentDialogResult.Primary) StartupSwitch.IsOn = true;
@@ -450,9 +494,9 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void HandleWindowShortcut(WindowShortcut shortcut, ControllerState state, GamepadButton button, bool filtered)
+    private void HandleWindowShortcut(WindowShortcut shortcut, ControllerState state, ReadOnlySpan<GamepadButton> buttons, bool filtered)
     {
-        if (!shortcut.ShouldOpen(state, button, filtered)) return;
+        if (!shortcut.ShouldOpen(state, buttons, filtered)) return;
         RestoreWindow();
         Native.SetForegroundWindow(handle);
     }
@@ -488,7 +532,6 @@ public sealed partial class MainWindow : Window
     private void ResetBindingsClick(object sender, RoutedEventArgs e)
     {
         model.ResetBindings();
-        UpdateGuideLabels();
     }
 
     private void AddAppClick(object sender, RoutedEventArgs e)
@@ -498,8 +541,6 @@ public sealed partial class MainWindow : Window
         settings.DisabledApps.Add(entry);
         settings.Clamp();
         AppInput.Text = "";
-        InvalidateFilterCache();
-        RefreshWhitelistUi();
         model.NotifyWhitelistChanged();
     }
 
@@ -514,8 +555,6 @@ public sealed partial class MainWindow : Window
         if (dialog.ShowDialog() != Forms.DialogResult.OK || string.IsNullOrWhiteSpace(dialog.FileName)) return;
         settings.DisabledApps.Add(dialog.FileName);
         settings.Clamp();
-        InvalidateFilterCache();
-        RefreshWhitelistUi();
         model.NotifyWhitelistChanged();
     }
 
@@ -529,8 +568,6 @@ public sealed partial class MainWindow : Window
         if (dialog.ShowDialog() != Forms.DialogResult.OK || string.IsNullOrWhiteSpace(dialog.SelectedPath)) return;
         settings.GameFolders.Add(dialog.SelectedPath);
         settings.Clamp();
-        InvalidateFilterCache();
-        RefreshWhitelistUi();
         model.NotifyWhitelistChanged();
     }
 
@@ -538,9 +575,17 @@ public sealed partial class MainWindow : Window
     {
         if (property == nameof(SettingsViewModel.SnapEnabled)) UpdateSnapStatus();
         if (property == nameof(SettingsViewModel.ControllerIndex)) { engine.Reset(); controllerId = ""; }
+        if (property == nameof(Settings.Bindings))
+        {
+            engine.Reset();
+            windowShortcut.Reset();
+            RefreshBindingChoices();
+        }
         if (property == nameof(SettingsViewModel.AutoDetectGameFolders) || property == "Whitelist")
         {
-            InvalidateFilterCache();
+            cachedFilterWindow = -1;
+            filterSnapshot = CopyFilter();
+            scanner.RequestRefresh(ScanRefreshReason.Explicit);
             RefreshWhitelistUi();
         }
         UpdateGuideLabels();
@@ -589,7 +634,7 @@ public sealed partial class MainWindow : Window
         return condition();
     }
 
-    private async Task SaveScreenshot(string name)
+    private async Task SaveScreenshot(string name, FrameworkElement? target = null)
     {
         // RenderTargetBitmap does not include the compositor's Mica surface. Use an opaque
         // theme background for the diagnostic PNG so transparent areas remain readable.
@@ -598,7 +643,8 @@ public sealed partial class MainWindow : Window
         {
             Root.Background = (Brush)Application.Current.Resources["ApplicationPageBackgroundThemeBrush"];
             var image = new RenderTargetBitmap();
-            await image.RenderAsync(Root);
+            if (target is null) await image.RenderAsync(Root);
+            else await image.RenderAsync(target, (int)Math.Ceiling(target.ActualWidth * 2), (int)Math.Ceiling(target.ActualHeight * 2));
             var pixels = await image.GetPixelsAsync();
             using var stream = File.Create(Path.Combine(AppContext.BaseDirectory, name));
             var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream.AsRandomAccessStream());
@@ -624,12 +670,12 @@ public sealed partial class MainWindow : Window
             // Test the real restore path with simulated button states, independent of the user's foreground app.
             var testShortcut = new WindowShortcut(() => false);
             var menu = default(ControllerState) with { Buttons = GamepadButtons.Start };
-            HandleWindowShortcut(testShortcut, default, GamepadButton.Start, true);
-            HandleWindowShortcut(testShortcut, menu, GamepadButton.Start, true);
-            HandleWindowShortcut(testShortcut, menu, GamepadButton.Start, false);
+            HandleWindowShortcut(testShortcut, default, [GamepadButton.Start], true);
+            HandleWindowShortcut(testShortcut, menu, [GamepadButton.Start], true);
+            HandleWindowShortcut(testShortcut, menu, [GamepadButton.Start], false);
             var filteredMenuBlocked = !NativeWindows.IsWindowVisible(handle);
-            HandleWindowShortcut(testShortcut, default, GamepadButton.Start, false);
-            HandleWindowShortcut(testShortcut, menu, GamepadButton.Start, false);
+            HandleWindowShortcut(testShortcut, default, [GamepadButton.Start], false);
+            HandleWindowShortcut(testShortcut, menu, [GamepadButton.Start], false);
             await Task.Delay(180);
             var windowRestored = hidden && NativeWindows.IsWindowVisible(handle);
             SmokeTrace("Window restored");
@@ -677,10 +723,29 @@ public sealed partial class MainWindow : Window
             await SaveScreenshot("smoke-settings.png");
             Navigation.SelectedItem = BindingsItem;
             await Task.Delay(180);
-            var showKey = settings.Bindings.ShowWindow;
-            ShowWindowChoice.SelectedIndex = showKey == GamepadButton.Start ? 0 : Array.IndexOf(SettingsViewModel.ButtonOptions, GamepadButton.Start);
-            var showKeyBound = settings.Bindings.ShowWindow != showKey;
-            ShowWindowChoice.SelectedIndex = Array.IndexOf(SettingsViewModel.ButtonOptions, showKey);
+            var savedBindings = settings.Bindings;
+            model.ResetBindings();
+            var choice = bindingChoices[(BindingAction.ShowWindow, 0)];
+            choice.SelectedIndex = 0;
+            var showKeyBound = settings.Bindings[BindingAction.ShowWindow][0] == GamepadButton.None;
+            choice.SelectedIndex = Array.IndexOf(SettingsViewModel.ButtonOptions, GamepadButton.Start);
+            var fourth = bindingChoices[(BindingAction.LeftClick, 3)];
+            fourth.SelectedIndex = Array.IndexOf(SettingsViewModel.ButtonOptions, GamepadButton.East);
+            await Task.Delay(300);
+            var conflictShown = bindingConflict?.Content is string content &&
+                content.Contains(SettingsViewModel.LabelOf(GamepadButton.East)) &&
+                content.Contains(ActionLabel(BindingAction.RightClick)) && content.Contains(ActionLabel(BindingAction.LeftClick));
+            if (bindingConflict is not null)
+            {
+                // Render the dialog surface without the surrounding full-window scrim.
+                var template = VisualTreeHelper.GetChild(bindingConflict, 0) as FrameworkElement;
+                await SaveScreenshot("smoke-conflict.png", template?.FindName("BackgroundElement") as FrameworkElement ?? bindingConflict);
+            }
+            bindingConflict?.Hide();
+            var conflictPreserved = await WaitUntilAsync(() => bindingConflict is null, 1500) &&
+                fourth.SelectedIndex == 0 && settings.Bindings.OwnerOf(GamepadButton.East) == BindingAction.RightClick;
+            settings.Bindings = savedBindings;
+            SettingChanged(nameof(Settings.Bindings));
             await Task.Delay(80);
             await SaveScreenshot("smoke-help.png");
             Navigation.SelectedItem = WhitelistItem;
@@ -698,6 +763,10 @@ public sealed partial class MainWindow : Window
             StartupSwitch.IsOn = false;
             await Task.Delay(180);
             await SaveScreenshot("smoke-app-settings.png");
+            ShowTutorial();
+            await Task.Delay(240);
+            await SaveScreenshot("smoke-tutorial.png");
+            FinishTutorial();
             var dialog = StartupDialog();
             var prompt = dialog.ShowAsync();
             await Task.Delay(300);
@@ -722,6 +791,7 @@ public sealed partial class MainWindow : Window
                 StartupPromptDismissed = promptDismissed,
                 FilteredMenuBlocked = filteredMenuBlocked,
                 ShowWindowBinding = showKeyBound,
+                BindingConflict = conflictShown && conflictPreserved,
                 NativeInputSize = Marshal.SizeOf<Native.Input>(),
                 CursorAvailable = Native.GetCursorPos(out _),
                 SliderBinding = sliderBound,
@@ -731,7 +801,7 @@ public sealed partial class MainWindow : Window
                 ControllerBinding = controllerBound,
                 SettingsRestored = settings.ConeDegrees == stickAngle && settings.DPadConeDegrees == padAngle &&
                     settings.MinimizeOnClose == minimize && Math.Abs(settings.SnapRadius - radius) < 0.01 && settings.SnapEnabled == snap &&
-                    settings.CursorInertia == cursorInertia && settings.ScrollInertia == scrollInertia && settings.Bindings.ShowWindow == showKey,
+                    settings.CursorInertia == cursorInertia && settings.ScrollInertia == scrollInertia && settings.Bindings == savedBindings,
                 OverviewTargets = ownTargets.Length,
                 SettingsTargets = settingsTargets.Length,
                 TargetsFound = scanner.Snapshot.Targets.Length,
@@ -751,7 +821,7 @@ public sealed partial class MainWindow : Window
                 InjectedInput = false
             };
             File.WriteAllText(path, JsonSerializer.Serialize(report, IndentedJson));
-            if (!anglesBound || !appSettingsBound || !promptDismissed || !report.RawInputRegistered || !report.CursorAvailable || !sliderBound || !switchBound || !inertiaBound || !controllerBound ||
+            if (!anglesBound || !appSettingsBound || !promptDismissed || !report.BindingConflict || !report.RawInputRegistered || !report.CursorAvailable || !sliderBound || !switchBound || !inertiaBound || !controllerBound ||
                 !traySnapBound || !windowRestored || !filteredMenuBlocked || !showKeyBound || (!scannerEvents.Passed && scannerEvents.SkippedReason is null) || !scannerLifecycle.Passed || !report.SettingsRestored || ownTargets.Length < 3 || settingsTargets.Length < 3 || report.NativeInputSize != 40)
                 Environment.ExitCode = 1;
         }

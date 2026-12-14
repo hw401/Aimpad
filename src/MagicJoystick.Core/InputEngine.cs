@@ -82,9 +82,9 @@ public sealed class TriggerGesture
 
 public sealed class InputEngine(IDesktopInput desktop, Settings settings, Func<Vec, nint>? rootAt = null)
 {
-    private readonly TriggerGesture primaryTrigger = new(), secondaryTrigger = new();
+    private readonly TriggerGesture leftClick = new();
     private readonly List<SnapSelector.Candidate> candidates = new();
-    private bool confirmHeld, rightClickHeld, taskViewHeld, toggleSnapHeld, armed, moving, snapping;
+    private bool rightClickHeld, taskViewHeld, toggleSnapHeld, armed, moving, snapping;
     private Vec lastDirection, remainder, snapStart, snapGoal;
     private Vec cursorVelocity, scrollVelocity;
     private Vec lastPad, snapPadDirection;
@@ -93,7 +93,7 @@ public sealed class InputEngine(IDesktopInput desktop, Settings settings, Func<V
     private string? capturedId;
     private Box capturedBounds;
     private bool escapingCapture;
-    public bool IsDragging => primaryTrigger.IsDragging || secondaryTrigger.IsDragging;
+    public bool IsDragging => leftClick.IsDragging;
     public string LastAction { get; private set; } = "等待手柄回中";
     public SnapVisualState SnapVisual { get; private set; }
     public event Action? SnapToggled;
@@ -101,8 +101,8 @@ public sealed class InputEngine(IDesktopInput desktop, Settings settings, Func<V
     public void Reset()
     {
         if (IsDragging) desktop.MouseButton(false, false);
-        primaryTrigger.Reset(); secondaryTrigger.Reset();
-        confirmHeld = rightClickHeld = taskViewHeld = toggleSnapHeld = false;
+        leftClick.Reset();
+        rightClickHeld = taskViewHeld = toggleSnapHeld = false;
         armed = false; moving = false;
         lastPad = default; nextPad = 0;
         StopMomentum();
@@ -115,6 +115,16 @@ public sealed class InputEngine(IDesktopInput desktop, Settings settings, Func<V
     {
         cursorVelocity = scrollVelocity = remainder = default;
         scrollX = scrollY = 0;
+    }
+
+    public void ForegroundChanged()
+    {
+        StopMomentum();
+        CancelSnap();
+        capturedId = null;
+        escapingCapture = moving = false;
+        lastPad = default;
+        nextPad = nextSnap = 0;
     }
 
     // Integrate exponential velocity over the tick so a variable poll interval does
@@ -230,16 +240,13 @@ public sealed class InputEngine(IDesktopInput desktop, Settings settings, Func<V
         }
         if (!settings.CursorInertia && cursorVelocity != default) cursorVelocity = remainder = default;
         if (!settings.ScrollInertia && scrollVelocity != default) { scrollVelocity = default; scrollX = scrollY = 0; }
-        var confirmPressed = state.IsPressed(bindings.Confirm);
-        var rightClickPressed = state.IsPressed(bindings.RightClick);
-        var taskViewPressed = state.IsPressed(bindings.TaskView) || state.IsPressed(bindings.SecondaryTaskView);
-        if ((confirmPressed && !confirmHeld) || (rightClickPressed && !rightClickHeld) || (taskViewPressed && !taskViewHeld))
+        var rightClickPressed = bindings.IsPressed(BindingAction.RightClick, state);
+        var taskViewPressed = bindings.IsPressed(BindingAction.TaskView, state);
+        if ((rightClickPressed && !rightClickHeld) || (taskViewPressed && !taskViewHeld))
             StopMomentum();
 
-        // Handle triggers first so pressing trigger + deflecting left stick transitions directly into drag.
-        HandleTrigger(primaryTrigger, state.Pressure(bindings.PrimaryTrigger), nowMs, stickDeflected && !secondaryTrigger.IsDragging);
-        if (bindings.SecondaryTrigger != bindings.PrimaryTrigger)
-            HandleTrigger(secondaryTrigger, state.Pressure(bindings.SecondaryTrigger), nowMs, stickDeflected && !primaryTrigger.IsDragging);
+        // All left-click buttons act as one held mouse button, even during handoff.
+        HandleLeftClick(bindings.Pressure(BindingAction.LeftClick, state), nowMs, stickDeflected);
 
         var padChanged = state.DPad != lastPad;
         lastPad = state.DPad;
@@ -387,15 +394,6 @@ public sealed class InputEngine(IDesktopInput desktop, Settings settings, Func<V
             LastAction = vertical != 0 ? "纵向滚动" : "横向滚动";
         }
 
-        // Custom digital button bindings (Confirm defaults to Cross/A).
-        if (confirmPressed && !confirmHeld && !IsDragging)
-        {
-            if (snapping) CompleteSnapImmediately();
-            desktop.Click(false);
-            LastAction = "确定（左键）";
-        }
-        confirmHeld = confirmPressed;
-
         if (rightClickPressed && !rightClickHeld && !IsDragging)
         {
             if (snapping) CompleteSnapImmediately();
@@ -411,7 +409,7 @@ public sealed class InputEngine(IDesktopInput desktop, Settings settings, Func<V
         }
         taskViewHeld = taskViewPressed;
 
-        var toggleSnapPressed = state.IsPressed(bindings.ToggleSnap);
+        var toggleSnapPressed = bindings.IsPressed(BindingAction.ToggleSnap, state);
         if (toggleSnapPressed && !toggleSnapHeld)
         {
             settings.SnapEnabled = !settings.SnapEnabled;
@@ -421,10 +419,11 @@ public sealed class InputEngine(IDesktopInput desktop, Settings settings, Func<V
         toggleSnapHeld = toggleSnapPressed;
     }
 
-    private void HandleTrigger(TriggerGesture trigger, double pressure, double nowMs, bool canStartDrag)
+    private void HandleLeftClick(double pressure, double nowMs, bool canStartDrag)
     {
-        var ev = trigger.UpdateWithDrag(pressure, nowMs, settings.LongPressMs, canStartDrag);
-        if (ev != TriggerEvent.None || (pressure >= 0.25 && cursorVelocity != default)) StopMomentum();
+        var ev = leftClick.UpdateWithDrag(pressure, nowMs, settings.LongPressMs, canStartDrag);
+        if (ev != TriggerEvent.None || (pressure >= 0.25 && !IsDragging)) StopMomentum();
+        if (pressure >= 0.25 && snapping) CompleteSnapImmediately();
         switch (ev)
         {
             case TriggerEvent.LeftClick:
