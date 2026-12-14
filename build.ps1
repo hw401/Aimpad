@@ -29,6 +29,7 @@ try {
     dotnet publish src/MagicJoystick.App -c Release --no-restore --self-contained false -o $publishDir --nologo -m:1 "-p:Version=$Version"
     if ($LASTEXITCODE -ne 0) { throw 'Publish failed.' }
     Copy-Item -LiteralPath README.md -Destination (Join-Path $publishDir 'README.md') -Force
+    Copy-Item -LiteralPath docs -Destination $publishDir -Recurse -Force
     if ($SmokeTest) {
         $exePath = Join-Path $PSScriptRoot "$publishDir/MagicJoystick.exe"
         $app = Start-Process -FilePath $exePath -ArgumentList '--smoke-test' -PassThru -WindowStyle Hidden
