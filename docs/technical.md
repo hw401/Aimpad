@@ -1,4 +1,4 @@
-# MagicJoystick 技术说明
+# Aimpad 技术说明
 
 [返回项目首页](../README.md) · [繁體中文](../README.zh-TW.md) · [English](../README.en.md) · [日本語](../README.ja.md) · [한국어](../README.ko.md)
 
@@ -9,7 +9,7 @@
 - 窗口使用 `NavigationView`、`InfoBar`、系统明暗主题、可用时的 Mica 背景，以及 Windows App SDK `AppWindow` 管理尺寸与显示状态。
 - C# / .NET 10，独立的 `InputRuntime` 线程在连接手柄或进行练习时按 8 ms 目标间隔运行，使用 Windows 高分辨率等待计时器，系统不支持时回退到普通等待。未连接时每 120 ms 检查一次，设备变化可立即唤醒。HWND 线程继续接收 Raw Input，通过锁传递 DualSense 状态。WinUI 每 150 ms 更新状态文字，按需接收动画与练习帧。
 - `SnapRingOverlay` 为独立的分层穿透无焦点窗口（`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE`），在深色吸附圆圈外围叠加白色外描边（线宽 `0.55 × strokePx`、透明度 `230`），保证深色或黑色背景下的清晰度。
-- `%LOCALAPPDATA%\MagicJoystick\settings.json` 当前为 `SchemaVersion = 2`，保持对旧版配置的兼容迁移。界面通过 `INotifyPropertyChanged` 发布变化，输入线程使用独立的设置副本。保存操作按顺序在后台写入临时文件再替换，退出和显式重启时等待写入完成。
+- `%LOCALAPPDATA%\Aimpad\settings.json` 当前为 `SchemaVersion = 2`，保持对旧版配置的兼容迁移。界面通过 `INotifyPropertyChanged` 发布变化，输入线程使用独立的设置副本。保存操作按顺序在后台写入临时文件再替换，退出和显式重启时等待写入完成。
 - 窗口及页面不再使用 WPF。底层仍引用 .NET Desktop Framework 中的托管 UI Automation，以及 WinForms 的托盘和显示器 API，因此仍需 Desktop Runtime。
 
 ## 键位绑定、统一左键手势与新手练习
@@ -51,13 +51,13 @@ v0.7 将右摇杆满推时的默认滚动速度从 9 提高到 13.5 格/秒，�
 
 ## 进程隔离与节点重试
 
-- App 扫描、桌面/任务栏扫描、App 的焦点查询及变化事件订阅分别使用三个独立的 `MagicJoystick.UiaHost.exe`。主程序的 App 与 Shell 调度线程分别接收结果。焦点查询及 App 订阅异步执行，同一执行器一次只处理一个请求。命令使用 JSON，返回管道对低频消息使用带类型标记的 JSON，对节点进度和最终目标集合使用二进制编码。进入可能阻塞的 UIA 调用前先刷新进度。主程序与 UiaHost 必须一起升级。按区域分配 40 ms / 最多 180 步的协作时间片，保存遍历栈并继续未扫描的分支；每批立即合入缓存，仍有待办时最多等 20 ms 再继续。
+- App 扫描、桌面/任务栏扫描、App 的焦点查询及变化事件订阅分别使用三个独立的 `Aimpad.UiaHost.exe`。主程序的 App 与 Shell 调度线程分别接收结果。焦点查询及 App 订阅异步执行，同一执行器一次只处理一个请求。命令使用 JSON，返回管道对低频消息使用带类型标记的 JSON，对节点进度和最终目标集合使用二进制编码。进入可能阻塞的 UIA 调用前先刷新进度。主程序与 UiaHost 必须一起升级。按区域分配 40 ms / 最多 180 步的协作时间片，保存遍历栈并继续未扫描的分支；每批立即合入缓存，仍有待办时最多等 20 ms 再继续。
 - **重试以节点操作为单位：首次失败后重试一次，再失败就跳过该操作并继续遍历，不放弃整个 App。** 读取属性、枚举子节点和枚举兄弟节点分别计数，读取属性失败不会阻止扫描该节点的子节点。普通异常在原进程内重试；单次操作超过 3 秒没有进展或执行器崩溃时，回收本程序的扫描进程，至少间隔 200 ms 后重建并继续。每次节点调用各自计时，有持续进展的扫描不受总计 3 秒限制。
 - 重建执行器后，从根重新恢复导航，按当前扫描周期内的 UIA RuntimeId 匹配已读取节点与失败次数，复用已有结果、跳过已连续失败两次的操作。最终快照清理恢复期间已删除的目标。超时期间保留同一窗口已获得的控件；切换前台立即取消旧 App 等待并丢弃旧回复，不把旧窗口结果用于新窗口。程序退出时三个执行器一同退出。
 - **完整扫描返回 0 个控件作为本次结果发布，不再据此重启执行器或放弃 App。** 后续结构、属性、焦点或输入事件可启动下一轮；当前轮次失败节点不会在每个时间片重新获得重试次数。下一轮真实刷新可重新尝试这些节点。无法读取根节点、初始化或注册事件等基础设施失败也有界重试，之后等待新事件，不永久屏蔽整个 App。
 - 焦点发现不再依赖扫描待办或某个 App 的失败状态。焦点/输入等 App 刷新事件会独立请求 UIA 当前焦点，即使前台 HWND 未变或上一轮没有控件；扫描节点卡死也不会回收焦点订阅所在的进程。
 - 若 UIA 连续两次无法枚举第一个子节点，该子分支无法继续；若连续两次无法枚举下一兄弟，无法得知该层后续兄弟，只能回到上层继续。状态和诊断报告记录跳过节点/分支数量，不将不可达分支伪报为已读取。
-- 失败日志位于 `%LOCALAPPDATA%\MagicJoystick\scan-failures.jsonl`，记录窗口句柄、区域、节点操作标识、尝试次数、是否跳过、故障类型、请求/最后报告的 UIA 阶段及已收到的控件数，不记录控件名称或页面内容。日志达到 256 KiB 时轮换一次；日志写入失败不会阻止扫描。
+- 失败日志位于 `%LOCALAPPDATA%\Aimpad\scan-failures.jsonl`，记录窗口句柄、区域、节点操作标识、尝试次数、是否跳过、故障类型、请求/最后报告的 UIA 阶段及已收到的控件数，不记录控件名称或页面内容。日志达到 256 KiB 时轮换一次；日志写入失败不会阻止扫描。
 
 ## 缓存与刷新
 
@@ -73,7 +73,7 @@ v0.7 将右摇杆满推时的默认滚动速度从 9 提高到 13.5 格/秒，�
 - App 和桌面/任务栏均没有周期性兜底重扫，扫描仅由初始化、控件事件、焦点/前台变化、输入及显式刷新等对应事件触发，失败时执行上述有限重试。订阅和解绑在扫描进程的 MTA 主线程上完成，原生生命周期监听使用独立消息循环。超时回收的是本程序的 UIA 客户端，无法保证修复目标软件内部的无障碍提供者；失败后仍可自由移动光标。
 - 使用物理像素坐标，支持负坐标、多屏和 Per-Monitor V2 DPI。移动到屏幕边缘时限制在实际显示器内。
 - 设置可调整死区、吸附半径、方向容差、移动速度、滚动速度、长扣时长、重复间隔，或直接关闭吸附、反转滚动。
-- 配置自动写入 `%LOCALAPPDATA%\MagicJoystick\settings.json`，下次启动恢复，包括控件吸附开关状态。
+- 配置自动写入 `%LOCALAPPDATA%\Aimpad\settings.json`，下次启动恢复，包括控件吸附开关状态。
 
 ## 手柄支持
 
@@ -95,29 +95,29 @@ v0.7 将右摇杆满推时的默认滚动速度从 9 提高到 13.5 格/秒，�
 .\build.ps1 -SmokeTest
 ```
 
-发布目录为 `artifacts\MagicJoystick-v<版本号>`，压缩包为 `artifacts\MagicJoystick-v<版本号>.zip`，并同步打包五语言说明文档（`README.md`、`README.zh-TW.md`、`README.en.md`、`README.ja.md`、`README.ko.md`）及 `docs\` 目录。新版本同步更新 `Directory.Build.props` 和 `app.manifest` 中的版本号，目录和压缩包均不附加后缀。Windows App SDK 采用 self-contained 部署，.NET 采用依赖 Desktop Runtime 的部署。启动验证 JSON、五页截图及 `smoke-tutorial.png`、`smoke-conflict.png` 等诊断输出会移入 `artifacts\validation`，不打入发布压缩包。
+发布目录为 `artifacts\Aimpad-v<版本号>`，压缩包为 `artifacts\Aimpad-v<版本号>.zip`，并同步打包五语言说明文档（`README.md`、`README.zh-TW.md`、`README.en.md`、`README.ja.md`、`README.ko.md`）及 `docs\` 目录。新版本同步更新 `Directory.Build.props` 和 `app.manifest` 中的版本号，目录和压缩包均不附加后缀。Windows App SDK 采用 self-contained 部署，.NET 采用依赖 Desktop Runtime 的部署。启动验证 JSON、五页截图及 `smoke-tutorial.png`、`smoke-conflict.png` 等诊断输出会移入 `artifacts\validation`，不打入发布压缩包。
 
 核心测试是不依赖第三方包的可执行测试程序，通过退出码报告失败：
 
 ```powershell
-dotnet run --project tests/MagicJoystick.Tests -c Release
+dotnet run --project tests/Aimpad.Tests -c Release
 ```
 
 性能基准可在 Release 构建后运行。使用 3,000 个网格控件模拟持续推杆、逐帧反向、附近查询和嵌套过滤，另用 1,200 个控件模拟冷扫描及真实消息帧编解码。每项预热四轮，输出九轮的中位耗时和当前线程每次操作的托管分配量。测试使用固定光标和模拟遮挡判断，不注入输入，不计入真实 UIA 提供者、进程管道等待和系统绘制时间。分配量不代表进程常驻内存。
 
 ```powershell
-dotnet run --project tools/MagicJoystick.Diagnostics -c Release --no-build -- --benchmark
+dotnet run --project tools/Aimpad.Diagnostics -c Release --no-build -- --benchmark
 ```
 
-项目结构：`src/MagicJoystick.Core` 为几何选择、统一左键手势、输入状态机、四槽位键位绑定（`ButtonBindings`）、沙盒练习（`TutorialSession`）、过滤策略、节点重试策略及设置绑定适配器，`src/MagicJoystick.Scanning` 为共享的 UIA 扫描、协议、事件订阅、窗口生命周期监听与进程隔离客户端，`src/MagicJoystick.App` 为 WinUI 3、键位冲突弹窗、新手练习视图（`TutorialView`）、白边吸附环（`SnapRingOverlay`）、权限检测（`InputAccess`）、Raw Input、XInput 与 SendInput，`src/MagicJoystick.UiaHost` 为可回收的 UIA 扫描/焦点执行器，`tests/MagicJoystick.Tests` 为不产生系统输入的测试。
+项目结构：`src/Aimpad.Core` 为几何选择、统一左键手势、输入状态机、四槽位键位绑定（`ButtonBindings`）、沙盒练习（`TutorialSession`）、过滤策略、节点重试策略及设置绑定适配器，`src/Aimpad.Scanning` 为共享的 UIA 扫描、协议、事件订阅、窗口生命周期监听与进程隔离客户端，`src/Aimpad.App` 为 WinUI 3、键位冲突弹窗、新手练习视图（`TutorialView`）、白边吸附环（`SnapRingOverlay`）、权限检测（`InputAccess`）、Raw Input、XInput 与 SendInput，`src/Aimpad.UiaHost` 为可回收的 UIA 扫描/焦点执行器，`tests/Aimpad.Tests` 为不产生系统输入的测试。
 
 ### 诊断命令
 
-重试与进程回收验证：`dotnet run --project tools/MagicJoystick.Diagnostics -c Release -- --verify-retry artifacts/diagnostics/node-retry.json`。真实子进程和 IPC 使用与生产相同的节点遍历/重试引擎，注入未知类型、异常、不返回、崩溃和恢复期间结构变化，检查每节点两次上限、后续节点继续、独立焦点发现、窗口切换、白名单暂停 App/Focus 扫描同时保留 Shell、Shell 隔离和退出清理。测试提供者不代表微信等第三方软件的实机验收。
+重试与进程回收验证：`dotnet run --project tools/Aimpad.Diagnostics -c Release -- --verify-retry artifacts/diagnostics/node-retry.json`。真实子进程和 IPC 使用与生产相同的节点遍历/重试引擎，注入未知类型、异常、不返回、崩溃和恢复期间结构变化，检查每节点两次上限、后续节点继续、独立焦点发现、窗口切换、白名单暂停 App/Focus 扫描同时保留 Shell、Shell 隔离和退出清理。测试提供者不代表微信等第三方软件的实机验收。
 
-扫描线程隔离验证：`dotnet run --project tools/MagicJoystick.Diagnostics -c Release -- --verify-isolation artifacts/diagnostics/scanner-isolation.json`。测试主动阻塞桌面扫描，确认 App 仍能发布完整结果，再确认焦点/Task View 刷新请求不重扫桌面/任务栏；不注入输入。启动测试还会创建、关闭一个自身的测试窗口，验证真实窗口生命周期触发刷新。
+扫描线程隔离验证：`dotnet run --project tools/Aimpad.Diagnostics -c Release -- --verify-isolation artifacts/diagnostics/scanner-isolation.json`。测试主动阻塞桌面扫描，确认 App 仍能发布完整结果，再确认焦点/Task View 刷新请求不重扫桌面/任务栏；不注入输入。启动测试还会创建、关闭一个自身的测试窗口，验证真实窗口生命周期触发刷新。
 
-缓存策略验证：`dotnet run --project tools/MagicJoystick.Diagnostics -c Release -- --verify-cache-policy artifacts/diagnostics/cache-policy.json`。使用生产快照查询路径检查很久未更新的 App 缓存仍有效、应用窗口有焦点时不返回桌面候选、桌面焦点恢复及任务栏始终可用。
+缓存策略验证：`dotnet run --project tools/Aimpad.Diagnostics -c Release -- --verify-cache-policy artifacts/diagnostics/cache-policy.json`。使用生产快照查询路径检查很久未更新的 App 缓存仍有效、应用窗口有焦点时不返回桌面候选、桌面焦点恢复及任务栏始终可用。
 
 ## 参考资料
 

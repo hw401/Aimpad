@@ -1,4 +1,4 @@
-# MagicJoystick
+# Aimpad
 
 [简体中文](README.md) · [繁體中文](README.zh-TW.md) · [English](README.en.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
@@ -27,7 +27,7 @@
 支持 **Windows 10 / 11 x64**，可使用 **Xbox / XInput** 或 **DualSense / DualSense Edge**，无需额外安装手柄映射驱动。
 
 1. 安装 [.NET 10 Desktop Runtime（x64）](https://dotnet.microsoft.com/zh-cn/download/dotnet/10.0)。
-2. 完整解压 [发布包](https://github.com/hw401/Magic-Joystick/releases)，运行 `MagicJoystick.exe`。
+2. 完整解压 [发布包](https://github.com/hw401/Magic-Joystick/releases)，运行 `Aimpad.exe`。
 3. 连接手柄，松开按键、扳机，让摇杆回中。第一次启动会进入五步练习，完成或跳过后再选择是否随 Windows 登录启动。
 
 练习不会操作真实文件。也可用键盘跟着提示试一遍，或从「概览 → 默认键位练习」重来。
@@ -64,7 +64,7 @@
 - **键位设置**中每项功能最多绑定四个按键。一个按键只能属于一项功能。如果按键已被占用，对话框会显示按键、原有功能和新功能。选择「保留原有设定」取消改动，或「使用新设定」把它转给新功能。
 - **导航设置**可调整摇杆死区、方向容差、吸附距离、长按时长以及移动和滚动惯性。需要暂时精准移动时，按 Y / △ 关闭吸附。
 - **应用白名单**可以按进程、程序路径或游戏目录匹配。默认过滤 Steam 和 steamwebhelper，前台时暂停其界面扫描和吸附，仍可自由移动、点击和滚动。可单独关闭 Steam 客户端过滤。
-- **应用设置**可以更改自启动和关闭窗口的行为。默认关闭后驻留托盘，双击图标可恢复，右键可退出。配置保存在 `%LOCALAPPDATA%\MagicJoystick\settings.json`。
+- **应用设置**可以更改自启动和关闭窗口的行为。默认关闭后驻留托盘，双击图标可恢复，右键可退出。配置保存在 `%LOCALAPPDATA%\Aimpad\settings.json`。
 
 <details>
 <summary>查看导航设置</summary>
@@ -81,7 +81,7 @@
 
 **为什么有些地方吸不上？**
 
-MagicJoystick 通过 Windows UI Automation 识别前台窗口、桌面图标和多显示器任务栏中的控件。自绘画布、部分网页和游戏可能不提供可用控件。可用左摇杆自由移动，并在「概览」检查吸附开关和白名单提示。暂不提供虚拟键盘或文本输入。
+Aimpad 通过 Windows UI Automation 识别前台窗口、桌面图标和多显示器任务栏中的控件。自绘画布、部分网页和游戏可能不提供可用控件。可用左摇杆自由移动，并在「概览」检查吸附开关和白名单提示。暂不提供虚拟键盘或文本输入。
 
 **一次操作触发两次，或检测不到手柄？**
 

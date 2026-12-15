@@ -1,22 +1,22 @@
 <Project>
   <PropertyGroup>
-    <UiaHostOutput>$(MSBuildThisFileDirectory)src\MagicJoystick.UiaHost\bin\$(Configuration)\net10.0-windows10.0.26100.0\win-x64\</UiaHostOutput>
+    <UiaHostOutput>$(MSBuildThisFileDirectory)src\Aimpad.UiaHost\bin\$(Configuration)\net10.0-windows10.0.26100.0\win-x64\</UiaHostOutput>
     <_UiaHostAdditionalProperties Condition="'$(SelfContained)' == 'true'">SelfContained=true</_UiaHostAdditionalProperties>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="$(MSBuildThisFileDirectory)src\MagicJoystick.UiaHost\MagicJoystick.UiaHost.csproj"
+    <ProjectReference Include="$(MSBuildThisFileDirectory)src\Aimpad.UiaHost\Aimpad.UiaHost.csproj"
                       ReferenceOutputAssembly="false"
                       Private="false"
                       AdditionalProperties="$(_UiaHostAdditionalProperties)" />
   </ItemGroup>
   <Target Name="CopyUiaHost" AfterTargets="Build">
-    <ItemGroup><_UiaHostFiles Include="$(UiaHostOutput)MagicJoystick.UiaHost.*" Exclude="$(UiaHostOutput)*.pdb" /></ItemGroup>
+    <ItemGroup><_UiaHostFiles Include="$(UiaHostOutput)Aimpad.UiaHost.*" Exclude="$(UiaHostOutput)*.pdb" /></ItemGroup>
     <Copy SourceFiles="@(_UiaHostFiles)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
   </Target>
   <Target Name="PublishUiaHost" AfterTargets="ComputeFilesToPublish">
-    <Error Condition="!Exists('$(UiaHostOutput)MagicJoystick.UiaHost.exe')" Text="Build the UIA host before publishing." />
+    <Error Condition="!Exists('$(UiaHostOutput)Aimpad.UiaHost.exe')" Text="Build the UIA host before publishing." />
     <ItemGroup>
-      <_UiaHostPublish Include="$(UiaHostOutput)MagicJoystick.UiaHost.*" Exclude="$(UiaHostOutput)*.pdb" />
+      <_UiaHostPublish Include="$(UiaHostOutput)Aimpad.UiaHost.*" Exclude="$(UiaHostOutput)*.pdb" />
       <ResolvedFileToPublish Include="@(_UiaHostPublish)">
         <RelativePath>%(Filename)%(Extension)</RelativePath>
         <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
@@ -24,9 +24,9 @@
     </ItemGroup>
   </Target>
   <Target Name="IncludeUiaHostInAppxPayload" BeforeTargets="_ComputeAppxPackagePayload" Condition="'$(AppxPackage)' == 'true'">
-    <Error Condition="!Exists('$(UiaHostOutput)MagicJoystick.UiaHost.exe')" Text="Build the UIA host before packaging." />
+    <Error Condition="!Exists('$(UiaHostOutput)Aimpad.UiaHost.exe')" Text="Build the UIA host before packaging." />
     <ItemGroup>
-      <_UiaHostAppx Include="$(UiaHostOutput)MagicJoystick.UiaHost.*" Exclude="$(UiaHostOutput)*.pdb" />
+      <_UiaHostAppx Include="$(UiaHostOutput)Aimpad.UiaHost.*" Exclude="$(UiaHostOutput)*.pdb" />
       <AppxPackagePayload Include="@(_UiaHostAppx)">
         <TargetPath>%(Filename)%(Extension)</TargetPath>
       </AppxPackagePayload>

@@ -1,0 +1,133 @@
+using Aimpad.Core;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+
+namespace Aimpad.App;
+
+public sealed partial class MainWindow
+{
+    private void ApplyLocalization()
+    {
+        Title = L.Get("WindowTitle");
+
+        OverviewItem.Content = L.Get("NavOverview");
+        SettingsItem.Content = L.Get("NavSettings");
+        BindingsItem.Content = L.Get("NavBindings");
+        WhitelistItem.Content = L.Get("NavWhitelist");
+        AppSettingsItem.Content = L.Get("NavAppSettings");
+        UpdatePageTitle((Navigation.SelectedItem as NavigationViewItem)?.Tag as string);
+
+        ControllerStatus.Text = L.Get("ControllerWaitingShort");
+        ActionStatus.Text = L.Get("ActionWaiting");
+        ScanStatus.Text = L.Get("ScanWaiting");
+
+        GuideTitleText.Text = L.Get("GuideTitle");
+        PracticeButton.Content = L.Get("GuidePracticeButton");
+        GuideLeftStickText.Text = L.Get("GuideLeftStick");
+        GuideLeftStickDescText.Text = L.Get("GuideLeftStickDesc");
+        GuideRightStickText.Text = L.Get("GuideRightStick");
+        GuideRightStickDescText.Text = L.Get("GuideRightStickDesc");
+        GuideConfirmDescText.Text = L.Get("GuideConfirmDesc");
+        GuideRightClickDescText.Text = L.Get("GuideRightClickDesc");
+        GuideDragText.Text = L.Get("GuideDrag");
+        GuideDragDescText.Text = L.Get("GuideDragDesc");
+        GuideTaskViewDescText.Text = L.Get("GuideTaskViewDesc");
+        GuideSnapDescText.Text = L.Get("GuideSnapDesc");
+        GuideShowWindowDescText.Text = L.Get("GuideShowWindowDesc");
+        GuideDPadText.Text = L.Get("GuideDPad");
+        GuideDPadDescText.Text = L.Get("GuideDPadDesc");
+        GuideTrayText.Text = L.Get("GuideTray");
+        GuideTrayDescText.Text = L.Get("GuideTrayDesc");
+
+        LanguageTitleText.Text = L.Get("LanguageTitle");
+        LanguageDescText.Text = L.Get("LanguageDesc");
+        LanguageAutoItem.Content = L.Get("LanguageAuto");
+        AutomationProperties.SetName(LanguageChoice, L.Get("LanguageTitle"));
+        AdminAccessTitleText.Text = L.Get("AdminAccessTitle");
+        AccessDescription.Text = InputAccess.Elevated ? L.Get("AdminAccessElevatedDesc") : L.Get("AdminAccessDesc");
+        RestartAdmin.Content = L.Get("RestartAdminButton");
+        StartupTitleText.Text = L.Get("StartupTitle");
+        StartupDescText.Text = L.Get("StartupDesc");
+        AutomationProperties.SetName(StartupSwitch, L.Get("StartupTitle"));
+        MinimizeTitleText.Text = L.Get("MinimizeTitle");
+        MinimizeDescText.Text = L.Get("MinimizeDesc");
+        AutomationProperties.SetName(MinimizeSwitch, L.Get("MinimizeTitle"));
+
+        SettingsAutoSaveText.Text = L.Get("SettingsAutoSaveHint");
+        SaveStatus.Text = saveTimer.IsRunning ? L.Get("SaveStatusSaving") : saveWarning is null ? L.Get("SaveStatusSaved") : L.Get("SaveStatusFailed");
+        PreferredControllerText.Text = L.Get("PreferredController");
+        AutomationProperties.SetName(ControllerChoice, L.Get("PreferredController"));
+        ControllerAutoItem.Content = L.Get("ControllerAuto");
+        ControllerXboxItem.Content = L.Get("ControllerXbox");
+        ControllerDualSenseItem.Content = L.Get("ControllerDualSense");
+        ControlSnapText.Text = L.Get("ControlSnap");
+        AutomationProperties.SetName(SnapSwitch, L.Get("EnableControlSnap"));
+        CursorInertiaText.Text = L.Get("CursorInertia");
+        CursorInertiaDescText.Text = L.Get("CursorInertiaDesc");
+        AutomationProperties.SetName(CursorInertiaSwitch, L.Get("CursorInertia"));
+        ScrollInertiaText.Text = L.Get("ScrollInertia");
+        ScrollInertiaDescText.Text = L.Get("ScrollInertiaDesc");
+        AutomationProperties.SetName(ScrollInertiaSwitch, L.Get("ScrollInertia"));
+        MovementSectionText.Text = L.Get("SectionMovementSnap");
+        SnapRadiusText.Text = L.Get("SnapRadius");
+        AutomationProperties.SetName(RadiusSlider, L.Get("SnapRadius"));
+        StickConeText.Text = L.Get("StickCone");
+        AutomationProperties.SetName(StickConeSlider, L.Get("StickCone"));
+        DPadConeText.Text = L.Get("DPadCone");
+        AutomationProperties.SetName(DPadConeSlider, L.Get("DPadCone"));
+        DeadZoneText.Text = L.Get("DeadZone");
+        AutomationProperties.SetName(DeadZoneSlider, L.Get("DeadZone"));
+        CursorSpeedText.Text = L.Get("CursorSpeed");
+        AutomationProperties.SetName(CursorSpeedSlider, L.Get("CursorSpeed"));
+        ScrollSectionText.Text = L.Get("SectionScrollTrigger");
+        ScrollSpeedText.Text = L.Get("ScrollSpeed");
+        AutomationProperties.SetName(ScrollSpeedSlider, L.Get("ScrollSpeed"));
+        InvertScrollText.Text = L.Get("InvertScroll");
+        AutomationProperties.SetName(InvertScrollSwitch, L.Get("InvertScroll"));
+        LongPressText.Text = L.Get("LongPressMs");
+        AutomationProperties.SetName(LongPressSlider, L.Get("LongPressMs"));
+        RepeatText.Text = L.Get("RepeatMs");
+        AutomationProperties.SetName(RepeatSlider, L.Get("RepeatMs"));
+
+        BindingsHintText.Text = L.Get("BindingsHint");
+        ResetBindingsButton.Content = L.Get("ResetDefaults");
+        PopulateButtonChoices();
+        UpdateGuideLabels();
+
+        WhitelistHintText.Text = L.Get("WhitelistHint");
+        WhitelistAppsTitleText.Text = L.Get("WhitelistAppsTitle");
+        SteamClientTitleText.Text = L.Get("SteamClientTitle");
+        SteamClientDescText.Text = L.Get("SteamClientDesc");
+        AutomationProperties.SetName(FilterSteamSwitch, L.Get("SteamClientAutomation"));
+        AppInput.PlaceholderText = L.Get("AppInputPlaceholder");
+        AutomationProperties.SetName(AppInput, L.Get("AppInputAutomation"));
+        AddAppButton.Content = L.Get("AddButton");
+        BrowseAppButton.Content = L.Get("BrowseAppButton");
+        GameFoldersTitleText.Text = L.Get("GameFoldersTitle");
+        BrowseFolderButton.Content = L.Get("BrowseFolderButton");
+        AutoDetectGamesText.Text = L.Get("AutoDetectGames");
+        AutomationProperties.SetName(AutoDetectGamesSwitch, L.Get("AutoDetectGames"));
+        RefreshWhitelistUi();
+
+        if (trayOpenItem is not null) trayOpenItem.Text = L.Get("TrayOpenSettings");
+        if (trayAdminItem is not null) trayAdminItem.Text = L.Get("TrayRestartAdmin");
+        traySnap.Text = L.Get("TraySnapToggle");
+        if (trayExitItem is not null) trayExitItem.Text = L.Get("TrayExit");
+        UpdateSnapStatus();
+
+        tutorial?.ApplyLocalization();
+        lastStatus = default;
+    }
+
+    private void UpdatePageTitle(string? page)
+    {
+        PageTitle.Text = page switch
+        {
+            "Settings" => L.Get("NavSettings"),
+            "Bindings" => L.Get("NavBindings"),
+            "Whitelist" => L.Get("NavWhitelist"),
+            "AppSettings" => L.Get("NavAppSettings"),
+            _ => L.Get("NavOverview")
+        };
+    }
+}

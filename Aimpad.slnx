@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Aimpad.Core/Aimpad.Core.csproj" />
+    <Project Path="src/Aimpad.Scanning/Aimpad.Scanning.csproj" />
+    <Project Path="src/Aimpad.UiaHost/Aimpad.UiaHost.csproj" />
+    <Project Path="src/Aimpad.App/Aimpad.App.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Aimpad.Tests/Aimpad.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/Aimpad.Diagnostics/Aimpad.Diagnostics.csproj" />
+  </Folder>
+</Solution>

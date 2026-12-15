@@ -22,24 +22,24 @@ try {
     while ($versionParts.Count -lt 4) { $versionParts += '0' }
     $msixVersion = ($versionParts -join '.')
 
-    $publishDir = "artifacts/MagicJoystick-v$Version"
+    $publishDir = "artifacts/Aimpad-v$Version"
     $zipPath = "$publishDir.zip"
 
-    dotnet restore MagicJoystick.slnx --disable-parallel --nologo -m:1
+    dotnet restore Aimpad.slnx --disable-parallel --nologo -m:1
     if ($LASTEXITCODE -ne 0) { throw 'Restore failed.' }
-    dotnet build MagicJoystick.slnx -c Release --no-restore --nologo -m:1 "-p:Version=$Version"
+    dotnet build Aimpad.slnx -c Release --no-restore --nologo -m:1 "-p:Version=$Version"
     if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
-    dotnet run --project tests/MagicJoystick.Tests -c Release --no-build --no-restore
+    dotnet run --project tests/Aimpad.Tests -c Release --no-build --no-restore
     if ($LASTEXITCODE -ne 0) { throw 'Tests failed.' }
-    dotnet run --project tools/MagicJoystick.Diagnostics -c Release --no-build --no-restore -- --verify-retry artifacts/diagnostics/node-retry.json
+    dotnet run --project tools/Aimpad.Diagnostics -c Release --no-build --no-restore -- --verify-retry artifacts/diagnostics/node-retry.json
     if ($LASTEXITCODE -ne 0) { throw 'UIA retry/isolation tests failed.' }
-    dotnet run --project tools/MagicJoystick.Diagnostics -c Release --no-build --no-restore -- --verify-cache-policy artifacts/diagnostics/cache-policy.json
+    dotnet run --project tools/Aimpad.Diagnostics -c Release --no-build --no-restore -- --verify-cache-policy artifacts/diagnostics/cache-policy.json
     if ($LASTEXITCODE -ne 0) { throw 'Cache policy tests failed.' }
 
     $previousTiering = $env:DOTNET_TieredCompilation
     try {
         $env:DOTNET_TieredCompilation = '0'
-        dotnet run --project tools/MagicJoystick.Diagnostics -c Release --no-build --no-restore -- --benchmark |
+        dotnet run --project tools/Aimpad.Diagnostics -c Release --no-build --no-restore -- --benchmark |
             Tee-Object -FilePath "artifacts/diagnostics/benchmark-v$Version.txt"
         if ($LASTEXITCODE -ne 0) { throw 'Performance checks failed.' }
     }
@@ -47,12 +47,12 @@ try {
 
     if (-not $SkipPortable) {
         if (Test-Path -LiteralPath $publishDir) { Remove-Item -LiteralPath $publishDir -Recurse -Force }
-        dotnet publish src/MagicJoystick.App -c Release --no-restore --self-contained false -o $publishDir --nologo -m:1 "-p:Version=$Version"
+        dotnet publish src/Aimpad.App -c Release --no-restore --self-contained false -o $publishDir --nologo -m:1 "-p:Version=$Version"
         if ($LASTEXITCODE -ne 0) { throw 'Publish failed.' }
         Copy-Item -Path README*.md -Destination $publishDir -Force
         Copy-Item -LiteralPath docs -Destination $publishDir -Recurse -Force
         if ($SmokeTest) {
-            $exePath = Join-Path $PSScriptRoot "$publishDir/MagicJoystick.exe"
+            $exePath = Join-Path $PSScriptRoot "$publishDir/Aimpad.exe"
             $app = Start-Process -FilePath $exePath -ArgumentList '--smoke-test' -PassThru -WindowStyle Hidden
             if (-not $app.WaitForExit(65000)) { $app.Kill(); throw 'Smoke test timed out.' }
             if ($app.ExitCode -ne 0) { throw "Smoke test failed. See $publishDir/smoke-test.json." }
@@ -70,23 +70,23 @@ try {
             Get-ChildItem -Path $publishDir -Filter 'smoke-*' -File | Move-Item -Destination artifacts/validation -Force
         }
         Compress-Archive -Path $publishDir -DestinationPath $zipPath -Force
-        Write-Host "Ready: $publishDir/MagicJoystick.exe ($zipPath)"
+        Write-Host "Ready: $publishDir/Aimpad.exe ($zipPath)"
     }
 
     if ($Msix) {
         $msixStageDir = Join-Path $PSScriptRoot "artifacts/msix/build-v$Version"
         $msixOutDir = Join-Path $PSScriptRoot 'artifacts/msix'
-        $msixTarget = Join-Path $msixOutDir "MagicJoystick-v$Version-x64.msix"
+        $msixTarget = Join-Path $msixOutDir "Aimpad-v$Version-x64.msix"
         if (Test-Path -LiteralPath $msixStageDir) { Remove-Item -LiteralPath $msixStageDir -Recurse -Force }
         New-Item -ItemType Directory -Path $msixStageDir -Force | Out-Null
 
-        # Restore with SelfContained=true so both MagicJoystick.App and MagicJoystick.UiaHost have win-x64 runtime packs.
-        dotnet restore src/MagicJoystick.App/MagicJoystick.App.csproj --disable-parallel --nologo -m:1 `
+        # Restore with SelfContained=true so both Aimpad.App and Aimpad.UiaHost have win-x64 runtime packs.
+        dotnet restore src/Aimpad.App/Aimpad.App.csproj --disable-parallel --nologo -m:1 `
             -p:WindowsPackageType=MSIX -p:SelfContained=true
         if ($LASTEXITCODE -ne 0) { throw 'MSIX restore failed.' }
 
         $msixArgs = @(
-            'publish', 'src/MagicJoystick.App/MagicJoystick.App.csproj',
+            'publish', 'src/Aimpad.App/Aimpad.App.csproj',
             '-c', 'Release',
             '--no-restore',
             '--nologo',

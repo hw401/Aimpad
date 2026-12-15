@@ -1,4 +1,4 @@
-# MagicJoystick
+# Aimpad
 
 [简体中文](README.md) · [繁體中文](README.zh-TW.md) · [English](README.en.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
@@ -27,7 +27,7 @@
 支援 **Windows 10 / 11 x64**、**Xbox / XInput**、**DualSense** 和 **DualSense Edge**。無須另外安裝按鍵對應驅動程式。
 
 1. 安裝 [.NET 10 Desktop Runtime（x64）](https://dotnet.microsoft.com/zh-tw/download/dotnet/10.0)。
-2. 將[發行版本](https://github.com/hw401/Magic-Joystick/releases)完整解壓縮，執行 `MagicJoystick.exe`。
+2. 將[發行版本](https://github.com/hw401/Magic-Joystick/releases)完整解壓縮，執行 `Aimpad.exe`。
 3. 連接控制器，放開所有按鈕和扳機，讓搖桿回到中央。第一次啟動時會進入五個步驟的練習，完成或略過後再選擇是否在登入 Windows 時自動啟動。
 
 程式介面使用簡體中文。練習不會更動實際檔案，也能用鍵盤跟著提示操作。在「概览 → 默认键位练习」可重新練習。
@@ -60,7 +60,7 @@
 - **按鍵設定（键位设置）**　每項功能最多可指定四個按鍵，每個按鍵只能對應一項功能。發生衝突時，對話方塊會列出按鍵、原功能和新功能。選「保留原有设定」取消變更，或選「使用新设定」改用新功能。
 - **導覽設定（导航设置）**　可調整搖桿死區、吸附距離、方向容差、長按時間及移動和捲動的慣性。按 Y / △ 可暫時關閉吸附。
 - **應用程式白名單（应用白名单）**　依處理程序、程式路徑或遊戲資料夾排除應用程式。預設排除 Steam 和 steamwebhelper，在前景時暫停掃描與吸附，仍可移動、點擊和捲動。可單獨關閉 Steam 過濾。
-- **應用程式設定（应用设置）**　可調整自動啟動和關閉視窗的行為。預設關閉視窗後會留在系統匣。按兩下圖示可還原，按右鍵可結束。設定儲存在 `%LOCALAPPDATA%\MagicJoystick\settings.json`。
+- **應用程式設定（应用设置）**　可調整自動啟動和關閉視窗的行為。預設關閉視窗後會留在系統匣。按兩下圖示可還原，按右鍵可結束。設定儲存在 `%LOCALAPPDATA%\Aimpad\settings.json`。
 
 ## 疑難排解
 
