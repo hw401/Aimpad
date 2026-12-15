@@ -13,6 +13,7 @@ internal sealed class Controllers : IDisposable
     private static readonly string[] XboxNames = ["Xbox / XInput · 玩家 1", "Xbox / XInput · 玩家 2", "Xbox / XInput · 玩家 3", "Xbox / XInput · 玩家 4"];
     private readonly Dictionary<nint, bool> devices = new();
     private byte[] rawBuffer = new byte[256];
+    private readonly object hidGate = new();
     private string dualId = "";
     private ControllerState dualState;
     private nint dualDevice;
@@ -33,7 +34,10 @@ internal sealed class Controllers : IDisposable
     internal void DeviceChanged(nint handle, bool removed)
     {
         devices.Remove(handle);
-        if (removed && handle == dualDevice) { dualDevice = 0; lastDualReport = 0; dualState = default; }
+        lock (hidGate)
+        {
+            if (removed && handle == dualDevice) { dualDevice = 0; lastDualReport = 0; dualState = default; }
+        }
     }
 
     private bool IsDualSense(nint handle)
@@ -73,14 +77,20 @@ internal sealed class Controllers : IDisposable
         var now = Environment.TickCount64;
         if (dualDevice != 0 && dualDevice != header.Device && now - lastDualReport < 3000) return;
         if (!DualSenseReport.TryParseHidPacket(rawBuffer.AsSpan((int)HeaderSize, (int)(read - HeaderSize)), out var state)) return;
-        if (dualDevice != header.Device) dualId = "DualSense:" + header.Device;
-        dualState = state; dualDevice = header.Device; lastDualReport = now;
+        lock (hidGate)
+        {
+            if (dualDevice != header.Device) dualId = "DualSense:" + header.Device;
+            dualState = state; dualDevice = header.Device; lastDualReport = now;
+        }
     }
 
     internal bool Poll(string preference, out ControllerState state, out string id, out string name)
     {
-        if (preference != "Xbox" && dualDevice != 0 && Environment.TickCount64 - lastDualReport < 3000)
-        { state = dualState; id = dualId; name = "DualSense · 原生 HID"; return true; }
+        lock (hidGate)
+        {
+            if (preference != "Xbox" && dualDevice != 0 && Environment.TickCount64 - lastDualReport < 3000)
+            { state = dualState; id = dualId; name = "DualSense · 原生 HID"; return true; }
+        }
         if (preference != "DualSense")
         {
             for (uint i = 0; i < 4; i++)

@@ -30,6 +30,15 @@ public sealed class Settings
     public bool StartupPrompted { get; set; }
     public bool TutorialCompleted { get; set; }
 
+    public Settings Copy()
+    {
+        var copy = (Settings)MemberwiseClone();
+        copy.Bindings = Bindings.Copy();
+        copy.DisabledApps = [.. DisabledApps];
+        copy.GameFolders = [.. GameFolders];
+        return copy;
+    }
+
     public static Settings FromJson(string json)
     {
         using var document = JsonDocument.Parse(json);

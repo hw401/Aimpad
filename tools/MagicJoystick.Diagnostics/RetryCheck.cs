@@ -12,13 +12,13 @@ internal static class RetryCheck
         var pids = new HashSet<int>();
         var failures = new System.Collections.Concurrent.ConcurrentQueue<ScanFailureDiagnostic>();
         TargetScanner Create(string behavior, int timeout = 1500, Func<ScanRoot, int, string>? dynamic = null,
-            Func<nint, bool>? skipApp = null) => new(test: new(
+            Func<nint, bool>? skipApp = null, string? focusBehavior = null) => new(test: new(
             () => (nint)Interlocked.Read(ref foreground),
             (shell, fg, extra) => shell ? new[] { new ScanRoot(22, 22, ScanScope.Desktop), new ScanRoot(33, 33, ScanScope.Taskbar) } :
                 extra == 0 || extra == fg ? new[] { new ScanRoot(fg, fg, ScanScope.Foreground) } :
                 new[] { new ScanRoot(fg, fg, ScanScope.Foreground), new ScanRoot(extra, extra, ScanScope.Attention) },
             (root, start) => dynamic?.Invoke(root, start) ?? (ScanPolicy.IsShellScope(root.Scope) || root.Scope == ScanScope.Attention ? "success" : behavior),
-            timeout, failures.Enqueue, () => (nint)Interlocked.Read(ref attention)), skipApplication: skipApp);
+            timeout, failures.Enqueue, () => (nint)Interlocked.Read(ref attention), focusBehavior), skipApplication: skipApp);
         void Track(TargetScanner scanner)
         {
             var d = scanner.Diagnostics;
@@ -171,11 +171,20 @@ internal static class RetryCheck
         });
         await Check("扫描节点卡死时焦点监听保留，新注意力窗口仍可扫描", async () =>
         {
-            using var scanner = Create("hang"); await Until(scanner, () => scanner.Diagnostics.AppHostProcessId != 0);
+            using var scanner = Create("hang"); await Until(scanner, () => scanner.Diagnostics.AppHostProcessId != 0 && scanner.Diagnostics.FocusHostProcessId != 0);
             var watcher = scanner.Diagnostics.FocusHostProcessId;
             Interlocked.Exchange(ref attention, 44); scanner.RequestRefresh(ScanRefreshReason.Input);
             await Until(scanner, () => scanner.Snapshot.Roots.Any(root => root.Root.Scope == ScanScope.Attention && root.Complete && root.Targets.Length == 4));
             Require(scanner.Diagnostics.FocusSubscribed && scanner.Diagnostics.FocusHostProcessId == watcher, "Watcher was tied to blocked node");
+        });
+        await Check("焦点查询阻塞时前台扫描仍可提交新一轮结果", async () =>
+        {
+            using var scanner = Create("success", 3500, focusBehavior: "slow-focus");
+            await Until(scanner, () => scanner.Diagnostics.FocusQueries > 0 && App(scanner)?.Complete == true);
+            var before = scanner.Diagnostics.AppScanPasses;
+            scanner.RequestRefresh(ScanRefreshReason.Input);
+            await Until(scanner, () => scanner.Diagnostics.AppScanPasses > before, 1200);
+            Require(scanner.Diagnostics.TransportFailures == 0, "Focus blocked traversal");
         });
         await Check("前台切换立即取消卡死节点，旧回复不污染新窗口", async () =>
         {
@@ -192,6 +201,21 @@ internal static class RetryCheck
             await Until(scanner, () => App(scanner)?.Complete == true, 2500);
             Require(scanner.Diagnostics.DesktopScanPasses == 0, "App waited for Shell recovery");
             await Until(scanner, () => scanner.Diagnostics.DesktopScanPasses > 0 && scanner.Diagnostics.TaskbarScanPasses > 0);
+        });
+        await Check("连续刷新允许慢扫描提交，真实上下文变化仍丢弃旧批次", async () =>
+        {
+            using var scanner = Create("slow-rescan");
+            await Until(scanner, () => App(scanner)?.Complete == true);
+            scanner.RequestRefresh();
+            await Until(scanner, () => App(scanner)?.Complete == false);
+            scanner.RequestRefresh(ScanRefreshReason.ContextChanged);
+            await Until(scanner, () => scanner.Diagnostics.SupersededScans > 0);
+            for (var i = 0; i < 12; i++)
+            {
+                scanner.RequestRefresh(ScanRefreshReason.Explicit | ScanRefreshReason.Input);
+                await Task.Delay(125);
+            }
+            Require(scanner.Diagnostics.AppScanPasses >= 2, "Repeated hints starved the slow refresh");
         });
         await Check("双缓冲在慢重扫超过 200ms 期间持续保留上一轮完整缓存，完成后原子切换", async () =>
         {
@@ -274,6 +298,19 @@ internal static class RetryCheck
             await Until(scanner, () => !App(scanner)!.Targets.Any(t => t.Id is "fixture-1" or "fixture-100"));
             Require(App(scanner)!.Targets.Length == 1 && App(scanner)!.Targets.Single().Id == "fixture-0" && scanner.Diagnostics.AppScanPasses == passesBefore,
                 "ChildRemoved did not prune subtree in-place");
+        });
+        await Check("密集属性变更只更新新快照，结构删除保持顺序", async () =>
+        {
+            using var scanner = Create("success");
+            await Until(scanner, () => App(scanner)?.Complete == true);
+            var old = App(scanner)!;
+            for (var i = 0; i < 500; ++i)
+                scanner.NotifyChange(11, new(ScanRefreshReason.Property, "fixture:2",
+                    PropertyId: AutomationEventSink.NamePropertyId, Name: $"patch-{i}"));
+            scanner.NotifyChange(11, new(ScanRefreshReason.Structure, "fixture:-1", "fixture:1", StructureChangeType: 1));
+            await Until(scanner, () => App(scanner) is { Targets.Length: 2 } root && root.Targets.Any(t => t.Name == "patch-499"));
+            Require(old.Targets.Length == 4 && old.Entries.All(e => e.Target.Name == "fixture") &&
+                scanner.Diagnostics.AppScanPasses == 1, "Mutated a published snapshot or rescanned");
         });
         foreach (var enabledAgain in new[] { true, false })
         await Check(enabledAgain ? "缺少重新启用通知时按原标识找回控件" : "持续禁用控件仅复查一次，保持不可吸附", async () =>

@@ -1,0 +1,349 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.WindowsRuntime;
+using System.Text.Json;
+using System.Threading.Tasks;
+using MagicJoystick.Core;
+using MagicJoystick.Scanning;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.Graphics.Imaging;
+
+namespace MagicJoystick.App;
+
+public sealed partial class MainWindow
+{
+    private static async Task<bool> WaitUntilAsync(Func<bool> condition, int timeoutMs, int pollMs = 40)
+    {
+        var timer = Stopwatch.StartNew();
+        while (!condition() && timer.ElapsedMilliseconds < timeoutMs) await Task.Delay(pollMs);
+        return condition();
+    }
+
+    private async Task SaveScreenshot(string name, FrameworkElement? target = null)
+    {
+        // RenderTargetBitmap does not include the compositor's Mica surface. Use an opaque
+        // theme background for the diagnostic PNG so transparent areas remain readable.
+        var previous = Root.Background;
+        try
+        {
+            Root.Background = (Brush)Application.Current.Resources["ApplicationPageBackgroundThemeBrush"];
+            var image = new RenderTargetBitmap();
+            if (target is null) await image.RenderAsync(Root);
+            else await image.RenderAsync(target, (int)Math.Ceiling(target.ActualWidth * 2), (int)Math.Ceiling(target.ActualHeight * 2));
+            var pixels = await image.GetPixelsAsync();
+            using var stream = File.Create(Path.Combine(AppContext.BaseDirectory, name));
+            var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream.AsRandomAccessStream());
+            encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
+                (uint)image.PixelWidth, (uint)image.PixelHeight, 96, 96, pixels.ToArray());
+            await encoder.FlushAsync();
+        }
+        finally { Root.Background = previous; }
+    }
+
+    private async void FinishSmokeTest()
+    {
+        SmokeTrace("Smoke timer fired");
+        var path = Path.Combine(AppContext.BaseDirectory, "smoke-test.json");
+        try
+        {
+            bool ringRendered;
+            using (var overlay = new SnapRingOverlay())
+            {
+                ringRendered = true;
+                for (int i = 0; i < 100; i++)
+                    ringRendered &= overlay.DrawBuffer(new(true, default, 100, 18 + i % 39, 0.8), 1 + i % 3) > 0;
+            }
+            var settingsProbe = new SettingsStore(Path.Combine(AppContext.BaseDirectory, "smoke-storage.json"));
+            var sample = new Settings { SnapRadius = 60 };
+            var first = settingsProbe.Save(sample);
+            sample.SnapRadius = 93;
+            var second = settingsProbe.Save(sample);
+            sample.SnapRadius = 100;
+            var savedInOrder = await first is null && await second is null && settingsProbe.Load().SnapRadius == 93;
+            var interval = await Task.Run(() =>
+            {
+                using var wake = new System.Threading.AutoResetEvent(false);
+                using var timer = new InputTimer(wake);
+                var samples = new double[200];
+                for (var i = 0; i < samples.Length; i++)
+                {
+                    var start = Stopwatch.GetTimestamp();
+                    timer.Wait(true, 0);
+                    samples[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                }
+                Array.Sort(samples);
+                return new { MedianMs = samples[99], P99Ms = samples[197] };
+            });
+            var minimize = settings.MinimizeOnClose;
+            MinimizeSwitch.IsOn = true;
+            Native.SendMessage(handle, 0x0010, 0, 0); // WM_CLOSE through the real AppWindow handler
+            await Task.Delay(80);
+            var hidden = !NativeWindows.IsWindowVisible(handle);
+            await Task.Delay(180);
+            // Test the real restore path with simulated button states, independent of the user's foreground app.
+            var testShortcut = new WindowShortcut(() => false);
+            var menu = default(ControllerState) with { Buttons = GamepadButtons.Start };
+            HandleWindowShortcut(testShortcut, default, [GamepadButton.Start], true);
+            HandleWindowShortcut(testShortcut, menu, [GamepadButton.Start], true);
+            HandleWindowShortcut(testShortcut, menu, [GamepadButton.Start], false);
+            var filteredMenuBlocked = !NativeWindows.IsWindowVisible(handle);
+            HandleWindowShortcut(testShortcut, default, [GamepadButton.Start], false);
+            HandleWindowShortcut(testShortcut, menu, [GamepadButton.Start], false);
+            await Task.Delay(180);
+            var windowRestored = hidden && NativeWindows.IsWindowVisible(handle);
+            SmokeTrace("Window restored");
+            var ownTargets = await Task.Run(() => TargetScanner.InspectWindow(handle)).WaitAsync(TimeSpan.FromSeconds(5));
+            await SaveScreenshot("smoke-test.png");
+            Navigation.SelectedItem = SettingsItem;
+            await Task.Delay(180);
+            var settingsTargets = await Task.Run(() => TargetScanner.InspectWindow(handle)).WaitAsync(TimeSpan.FromSeconds(5));
+            var radius = settings.SnapRadius;
+            RadiusSlider.Value = radius >= 390 ? radius - 10 : radius + 10;
+            await Task.Delay(100);
+            var sliderBound = Math.Abs(settings.SnapRadius - RadiusSlider.Value) < 0.01 && settings.SnapRadius != radius;
+            RadiusSlider.Value = radius;
+            var stickAngle = settings.ConeDegrees;
+            var padAngle = settings.DPadConeDegrees;
+            StickConeSlider.Value = stickAngle == 20 ? 25 : 20;
+            var anglesBound = settings.ConeDegrees == StickConeSlider.Value && settings.DPadConeDegrees == padAngle;
+            DPadConeSlider.Value = padAngle == 15 ? 10 : 15;
+            anglesBound &= settings.ConeDegrees == StickConeSlider.Value && settings.DPadConeDegrees == DPadConeSlider.Value;
+            StickConeSlider.Value = stickAngle;
+            DPadConeSlider.Value = padAngle;
+            var snap = settings.SnapEnabled;
+            SnapSwitch.IsOn = !snap;
+            var switchBound = settings.SnapEnabled == !snap && traySnap.Checked == !snap;
+            SnapSwitch.IsOn = snap;
+            switchBound &= traySnap.Checked == snap;
+            bool SnapMatches(bool value) => settings.SnapEnabled == value && traySnap.Checked == value && SnapSwitch.IsOn == value;
+            traySnap.PerformClick();
+            var traySnapBound = await WaitUntilAsync(() => SnapMatches(!snap), 1000);
+            traySnap.PerformClick();
+            traySnapBound &= await WaitUntilAsync(() => SnapMatches(snap), 1000);
+            var cursorInertia = settings.CursorInertia;
+            var scrollInertia = settings.ScrollInertia;
+            CursorInertiaSwitch.IsOn = !cursorInertia;
+            var inertiaBound = settings.CursorInertia != cursorInertia && settings.ScrollInertia == scrollInertia;
+            CursorInertiaSwitch.IsOn = cursorInertia;
+            ScrollInertiaSwitch.IsOn = !scrollInertia;
+            inertiaBound &= settings.ScrollInertia != scrollInertia && settings.CursorInertia == cursorInertia;
+            ScrollInertiaSwitch.IsOn = scrollInertia;
+            var controller = ControllerChoice.SelectedIndex;
+            ControllerChoice.SelectedIndex = controller == 1 ? 2 : 1;
+            var controllerBound = model.ControllerIndex == ControllerChoice.SelectedIndex;
+            ControllerChoice.SelectedIndex = controller;
+            await Task.Delay(250);
+            await SaveScreenshot("smoke-settings.png");
+            Navigation.SelectedItem = BindingsItem;
+            await Task.Delay(180);
+            var savedBindings = settings.Bindings;
+            model.ResetBindings();
+            var choice = bindingChoices[(BindingAction.ShowWindow, 0)];
+            choice.SelectedIndex = 0;
+            var showKeyBound = settings.Bindings[BindingAction.ShowWindow][0] == GamepadButton.None;
+            choice.SelectedIndex = Array.IndexOf(SettingsViewModel.ButtonOptions, GamepadButton.Start);
+            var fourth = bindingChoices[(BindingAction.LeftClick, 3)];
+            fourth.SelectedIndex = Array.IndexOf(SettingsViewModel.ButtonOptions, GamepadButton.East);
+            await Task.Delay(300);
+            var conflictShown = bindingConflict?.Content is string content &&
+                content.Contains(SettingsViewModel.LabelOf(GamepadButton.East)) &&
+                content.Contains(ActionLabel(BindingAction.RightClick)) && content.Contains(ActionLabel(BindingAction.LeftClick));
+            if (bindingConflict is not null)
+            {
+                // Render the dialog surface without the surrounding full-window scrim.
+                var template = VisualTreeHelper.GetChild(bindingConflict, 0) as FrameworkElement;
+                await SaveScreenshot("smoke-conflict.png", template?.FindName("BackgroundElement") as FrameworkElement ?? bindingConflict);
+            }
+            bindingConflict?.Hide();
+            var conflictPreserved = await WaitUntilAsync(() => bindingConflict is null, 1500) &&
+                fourth.SelectedIndex == 0 && settings.Bindings.OwnerOf(GamepadButton.East) == BindingAction.RightClick;
+            settings.Bindings = savedBindings;
+            SettingChanged(nameof(Settings.Bindings));
+            await Task.Delay(80);
+            await SaveScreenshot("smoke-help.png");
+            Navigation.SelectedItem = WhitelistItem;
+            await Task.Delay(180);
+            await SaveScreenshot("smoke-whitelist.png");
+            Navigation.SelectedItem = AppSettingsItem;
+            await Task.Delay(180);
+            MinimizeSwitch.IsOn = false;
+            var appSettingsBound = !settings.MinimizeOnClose && AppSettingsPanel.Visibility == Visibility.Visible;
+            MinimizeSwitch.IsOn = true;
+            appSettingsBound &= settings.MinimizeOnClose;
+            MinimizeSwitch.IsOn = minimize;
+            StartupSwitch.IsOn = true;
+            appSettingsBound &= StartupSwitch.IsOn;
+            StartupSwitch.IsOn = false;
+            await Task.Delay(180);
+            await SaveScreenshot("smoke-app-settings.png");
+            ShowTutorial();
+            await Task.Delay(240);
+            await SaveScreenshot("smoke-tutorial.png");
+            FinishTutorial();
+            var dialog = StartupDialog();
+            var prompt = dialog.ShowAsync();
+            await Task.Delay(300);
+            dialog.Hide();
+            var promptDismissed = await prompt != ContentDialogResult.Primary;
+            SmokeTrace("Pages verified");
+            Navigation.SelectedItem = OverviewItem;
+            var scannerEvents = await VerifyScannerEvents();
+            SmokeTrace("Scanner events verified");
+            var scannerLifecycle = await VerifyScannerLifecycle();
+            SmokeTrace("Scanner lifetime isolation verified");
+            var report = new
+            {
+                UiFramework = typeof(Window).FullName,
+                WindowHandle = $"0x{handle:X}",
+                WindowsAppSdk = "2.5.1",
+                OverlayBufferRendered = ringRendered,
+                SettingsWritesOrdered = savedInOrder,
+                InputTimer = interval,
+                RawInputRegistered = controllers is not null,
+                TraySnapBinding = traySnapBound,
+                WindowRestored = windowRestored,
+                CloseToTray = hidden,
+                AppSettingsBound = appSettingsBound,
+                StartupPromptDismissed = promptDismissed,
+                FilteredMenuBlocked = filteredMenuBlocked,
+                ShowWindowBinding = showKeyBound,
+                BindingConflict = conflictShown && conflictPreserved,
+                NativeInputSize = Marshal.SizeOf<Native.Input>(),
+                CursorAvailable = Native.GetCursorPos(out _),
+                SliderBinding = sliderBound,
+                SearchAngleBindings = anglesBound,
+                ToggleBinding = switchBound,
+                InertiaBindings = inertiaBound,
+                ControllerBinding = controllerBound,
+                SettingsRestored = settings.ConeDegrees == stickAngle && settings.DPadConeDegrees == padAngle &&
+                    settings.MinimizeOnClose == minimize && Math.Abs(settings.SnapRadius - radius) < 0.01 && settings.SnapEnabled == snap &&
+                    settings.CursorInertia == cursorInertia && settings.ScrollInertia == scrollInertia && settings.Bindings == savedBindings,
+                OverviewTargets = ownTargets.Length,
+                SettingsTargets = settingsTargets.Length,
+                TargetsFound = scanner.Snapshot.Targets.Length,
+                ScannerEvents = scannerEvents,
+                ScannerLifecycle = scannerLifecycle,
+                ScannerDiagnostics = scanner.Diagnostics,
+                ScanRoots = scanner.Snapshot.Roots.Select(root => new
+                {
+                    Scope = root.Root.Scope.ToString(), Handle = $"0x{root.Root.Handle:X}",
+                    root.Complete, root.Visited, root.PendingDepth, Count = root.Targets.Length,
+                    root.NodeRetries, root.SkippedNodes, root.SkippedBranches, root.UndefinedTargets, root.Failure,
+                    root.FailureKind, root.FailureOperation, root.FailurePhase,
+                    root.EventsSubscribed, root.RejectedType, root.RejectedVisibility, root.RejectedHit, root.Errors
+                }).ToArray(),
+                ScanStatus = scanner.Snapshot.Status,
+                Controllers = ControllerStatus.Text,
+                InjectedInput = false
+            };
+            File.WriteAllText(path, JsonSerializer.Serialize(report, IndentedJson));
+            if (!ringRendered || !savedInOrder || !anglesBound || !appSettingsBound || !promptDismissed || !report.BindingConflict || !report.RawInputRegistered || !report.CursorAvailable || !sliderBound || !switchBound || !inertiaBound || !controllerBound ||
+                !traySnapBound || !windowRestored || !filteredMenuBlocked || !showKeyBound || (!scannerEvents.Passed && scannerEvents.SkippedReason is null) || !scannerLifecycle.Passed || !report.SettingsRestored || ownTargets.Length < 3 || settingsTargets.Length < 3 || report.NativeInputSize != 40)
+                Environment.ExitCode = 1;
+        }
+        catch (Exception ex) { File.WriteAllText(path, ex.ToString()); Environment.ExitCode = 1; }
+        ExitApplication();
+    }
+
+    private void SmokeTrace(string text)
+    {
+        if (smokeTest) File.AppendAllText(Path.Combine(AppContext.BaseDirectory, "smoke-trace.log"), text + Environment.NewLine);
+    }
+
+    private sealed record ScannerEventCheck(bool Structure, bool Property, bool Focus, bool ProbeExposed, bool ProbeDiscovered, bool Passed, string? SkippedReason = null);
+    private sealed record ScannerLifecycleCheck(bool Opened, bool Closed, bool ShellRefreshedOnOpen,
+        bool ShellRefreshedOnClose, bool FocusAndTaskViewRequestsLeaveShellUnchanged, bool Passed);
+
+    private async Task<ScannerLifecycleCheck> VerifyScannerLifecycle()
+    {
+        await WaitUntilAsync(() => scanner.Diagnostics.LifecycleHookRegistered && scanner.Diagnostics.DesktopScanPasses > 0 && scanner.Diagnostics.TaskbarScanPasses > 0, 5000);
+        var before = scanner.Diagnostics;
+        var probe = new Window { Title = "MagicJoystick lifecycle probe", Content = new TextBlock { Text = "Scanner lifecycle check" } };
+        bool opened, refreshedOpen;
+        try
+        {
+            probe.Activate();
+            opened = await WaitUntilAsync(() => scanner.Diagnostics.WindowLifecycleEvents > before.WindowLifecycleEvents, 5000);
+            refreshedOpen = await WaitUntilAsync(() => scanner.Diagnostics.DesktopScanPasses > before.DesktopScanPasses &&
+                scanner.Diagnostics.TaskbarScanPasses > before.TaskbarScanPasses, 5000);
+            await Task.Delay(1600);
+            before = scanner.Diagnostics;
+        }
+        finally { probe.Close(); }
+        var closed = await WaitUntilAsync(() => scanner.Diagnostics.WindowLifecycleEvents > before.WindowLifecycleEvents, 5000);
+        var refreshedClose = await WaitUntilAsync(() => scanner.Diagnostics.DesktopScanPasses > before.DesktopScanPasses &&
+            scanner.Diagnostics.TaskbarScanPasses > before.TaskbarScanPasses, 5000);
+        RestoreWindow();
+        // Let the bounded animation checks finish before testing idle isolation.
+        await Task.Delay(3400);
+        before = scanner.Diagnostics;
+        scanner.RequestRefresh(ScanRefreshReason.Focus | ScanRefreshReason.Foreground | ScanRefreshReason.Input | ScanRefreshReason.Explicit);
+        await Task.Delay(2800); // Longer than the old 1800 ms Shell polling and 2500 ms cache lifetime.
+        var after = scanner.Diagnostics;
+        var unchanged = after.DesktopScanPasses == before.DesktopScanPasses && after.TaskbarScanPasses == before.TaskbarScanPasses;
+        return new(opened, closed, refreshedOpen, refreshedClose, unchanged, opened && closed && refreshedOpen && refreshedClose && unchanged);
+    }
+
+    private async Task<ScannerEventCheck> VerifyScannerEvents()
+    {
+        RestoreWindow();
+        Native.SetForegroundWindow(handle);
+        if (!await WaitUntilAsync(() => NativeWindows.GetForegroundWindow() == handle, 4000, 50))
+            return new(false, false, false, false, false, false, "Windows 未允许测试窗口获得前台焦点；未执行依赖前台的事件检查。");
+        scanner.NotifyForegroundWindow(handle);
+        scanner.RequestRefresh();
+        await WaitUntilAsync(() => scanner.Snapshot.Roots.Any(root => root.Root.Handle == handle && root.EventsSubscribed), 4000, 50);
+        var probe = new Button
+        {
+            Content = "Scanner event probe", HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(250, 80, 0, 0)
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(probe, "ScannerRefreshProbe");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(probe, "Scanner event probe");
+        Grid.SetRow(probe, 1);
+        try
+        {
+            var before = scanner.Diagnostics;
+            Root.Children.Add(probe);
+            Root.UpdateLayout();
+            var structure = await WaitUntilAsync(() => scanner.Diagnostics.StructureEvents > before.StructureEvents, 4000, 50);
+            before = scanner.Diagnostics;
+            probe.Focus(FocusState.Programmatic);
+            var focus = await WaitUntilAsync(() => scanner.Diagnostics.FocusEvents > before.FocusEvents, 4000, 50);
+            // WinUI creates automation peers lazily. Wait until the provider has
+            // exposed this button before expecting its property-change events.
+            var exposed = await WaitUntilAsync(() => scanner.Snapshot.UsableTargets(handle, Environment.TickCount64)
+                .Any(target => target.Name == "Scanner event probe"), 4000, 50);
+            before = scanner.Diagnostics;
+            probe.Content = "Scanner event probe updated";
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(probe, "Scanner event probe updated");
+            Root.UpdateLayout();
+            // Wait for the probe itself. Any unrelated property event (for
+            // example the dialog closing) used to race the disable/enable pair.
+            bool HasProbe(string name) => scanner.Snapshot.UsableTargets(handle, Environment.TickCount64)
+                .Any(target => target.Name == name);
+            var renamed = await WaitUntilAsync(() => scanner.Diagnostics.PropertyEvents > before.PropertyEvents &&
+                HasProbe("Scanner event probe updated"), 3000, 50);
+            probe.IsEnabled = false;
+            Root.UpdateLayout();
+            var removed = await WaitUntilAsync(() => !HasProbe("Scanner event probe updated") && !HasProbe("Scanner event probe"), 3000, 50);
+            var property = exposed && renamed && removed;
+            before = scanner.Diagnostics;
+            probe.IsEnabled = true;
+            Root.UpdateLayout();
+            var discovered = await WaitUntilAsync(() => HasProbe("Scanner event probe updated"), 4000, 50);
+            SmokeTrace($"Probe renamed={renamed} removed={removed} restored={discovered}");
+            var after = scanner.Diagnostics;
+            SmokeTrace($"Re-enable events={after.PropertyEvents - before.PropertyEvents} patches={after.LeafPatches - before.LeafPatches} scans={after.AppScanPasses - before.AppScanPasses} subtrees={after.SubtreeScanPasses - before.SubtreeScanPasses}");
+            return new(structure, property, focus, exposed, discovered, structure && property && focus && exposed && discovered,
+                NativeWindows.GetForegroundWindow() != handle ? "测试期间前台窗口发生切换，事件检查结果无效。" : null);
+        }
+        finally { Root.Children.Remove(probe); }
+    }
+}

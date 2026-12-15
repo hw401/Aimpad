@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Text.Json;
 using MagicJoystick.Core;
 using MagicJoystick.Scanning;
 
@@ -46,28 +45,39 @@ internal static class PerformanceCheck
         {
             if (NestedTargetFilter.Filter(entries).Length != entries.Length) throw new InvalidOperationException();
         });
+        Measure("nearby / 3000 targets", 2000, () => query(new(850, 750), 80));
         var bytes = 0;
         Measure("cold scan / 1200 targets", 1, () => bytes = Scan(entries[..1200]));
-        Console.WriteLine($"Host JSON bytes per scan (excluding newlines) = {bytes}");
+        Console.WriteLine($"Host bytes per scan = {bytes}, progress = {progressCount}");
+        // Deterministic size guard. Time depends on the build machine.
+        if (bytes > 512000) throw new InvalidOperationException("Cold scan exceeded 500 KiB");
         return 0;
     }
 
-    // Fixed 180-step slices, including JSON encoding/decoding and cold publication.
+    // Fixed 180-step slices, including host frame encoding/decoding and cold publication.
     // Excludes UIA provider latency, pipe waits and OS hit testing.
+    private static int progressCount;
     private static int Scan(CachedTarget[] entries)
     {
         var bytes = 0;
+        progressCount = 0;
         var recovery = NodeRecovery.Empty();
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        using var reader = new BinaryReader(stream);
         UiaMessage Exchange(UiaMessage message)
         {
-            var json = message.Serialize();
-            bytes += json.Length; // System.Text.Json escapes non-ASCII by default.
-            return JsonSerializer.Deserialize<UiaMessage>(json)!;
+            stream.SetLength(0);
+            HostFrames.Write(writer, message);
+            bytes += (int)stream.Length;
+            stream.Position = 0;
+            return HostFrames.Read(reader);
         }
         void Progress(NodeProgress node)
         {
-            var received = Exchange(new("progress", 1, Handle: 1, Phase: node.Phase, Node: node, Cycle: 1)).Node!;
-            if (received.Failed || received.ReadCompleted) recovery.Apply(received);
+            progressCount++;
+            var received = Exchange(new("progress", 1, Handle: 1, Phase: node.Phase, Node: node, Cycle: 1)).Node;
+            if (received is { Failed: true } or { ReadCompleted: true }) recovery.Apply(received);
         }
         var indices = entries.Select((entry, i) => (entry, i)).ToDictionary(p => p.entry, p => p.i);
         var parent = entries[0] with { RuntimeId = "root" };
@@ -92,9 +102,9 @@ internal static class PerformanceCheck
 
     private static void Measure(string label, int iterations, Action operation)
     {
-        var times = new double[5];
+        var times = new double[9];
         var allocations = new long[times.Length];
-        for (var sample = -2; sample < times.Length; sample++)
+        for (var sample = -4; sample < times.Length; sample++)
         {
             var before = GC.GetAllocatedBytesForCurrentThread();
             var start = Stopwatch.GetTimestamp();
@@ -106,6 +116,6 @@ internal static class PerformanceCheck
         }
         Array.Sort(times);
         Array.Sort(allocations);
-        Console.WriteLine($"{label,-28} {times[2],12:F2} us/op {allocations[2],12} B/op");
+        Console.WriteLine($"{label,-28} {times[4],12:F2} us/op {allocations[4],12} B/op");
     }
 }

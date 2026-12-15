@@ -7,6 +7,7 @@ namespace MagicJoystick.App;
 internal sealed class DesktopInput : IDesktopInput
 {
     internal Action? Changed { get; set; }
+    internal bool Scrolled { get; set; }
     public string? Error { get; private set; }
     public Vec Cursor => Native.GetCursorPos(out var p) ? new(p.X, p.Y) : default;
 
@@ -48,7 +49,7 @@ internal sealed class DesktopInput : IDesktopInput
     {
         if (vertical != 0) Send(Mouse(0x0800, vertical));
         if (horizontal != 0) Send(Mouse(0x1000, horizontal));
-        Changed?.Invoke();
+        Scrolled = true;
     }
 
     public void TaskView()

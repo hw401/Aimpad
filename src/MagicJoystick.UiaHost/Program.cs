@@ -9,8 +9,11 @@ internal static class Program
 {
     private const int MaxIndexedNodesPerWindow = 4000;
     private static readonly object outputLock = new();
+    private static readonly BinaryWriter output = new(new BufferedStream(Console.OpenStandardOutput(), 16384));
     private static void Write(UiaMessage message)
-    { lock (outputLock) { Console.WriteLine(message.Serialize()); Console.Out.Flush(); } }
+    {
+        lock (outputLock) HostFrames.Write(output, message);
+    }
 
     [MTAThread]
     private static void Main(string[] args)
@@ -79,6 +82,7 @@ internal static class Program
                         break;
                     case "focus":
                         Progress("FocusedElement");
+                        if (fixture && request.TestBehavior == "slow-focus") Thread.Sleep(1800);
                         response = response with { Attention = fixture ? request.Handle : ScanRoots.FindFocusedAttentionWindow((nint)request.Foreground) };
                         break;
                     case "watch":

@@ -8,7 +8,7 @@ public enum ScanRefreshReason
 {
     None = 0, Startup = 1, Structure = 2, Property = 4, Focus = 8,
     Foreground = 16, Invocation = 32, Input = 64, Explicit = 128, WindowLifecycle = 256,
-    TaskbarLayout = 512, TaskbarProbe = 1024
+    TaskbarLayout = 512, TaskbarProbe = 1024, ContextChanged = 2048
 }
 
 public static class ScanPolicy

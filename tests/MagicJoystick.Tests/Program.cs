@@ -1044,6 +1044,27 @@ var tests = new (string Name, Action Run)[]
         packet[0] = 0;
         True(!DualSenseReport.TryParseHidPacket(packet, out _));
     }),
+    ("运行时设置与编辑列表及键位互相隔离", () =>
+    {
+        var source = new Settings { DisabledApps = ["A"], GameFolders = ["B"] };
+        var copy = source.Copy();
+        source.DisabledApps.Clear(); source.GameFolders.Clear();
+        source.Bindings.TryAssign(BindingAction.RightClick, 0, GamepadButton.None);
+        Equal("A", copy.DisabledApps.Single()); Equal("B", copy.GameFolders.Single());
+        Equal(GamepadButton.East, copy.Bindings[BindingAction.RightClick][0]);
+        var (desktop, engine) = Engine(source);
+        engine.ApplySettings(copy);
+        engine.Tick(State(buttons: GamepadButtons.East), [], 10, 0.008);
+        True(desktop.Clicks.Single());
+    }),
+    ("滚动刷新保留首尾并限制连续请求", () =>
+    {
+        var gate = new ScrollRefreshGate();
+        True(gate.Poll(0, true));
+        for (var ms = 8; ms < 240; ms += 8) True(!gate.Poll(ms, true));
+        True(gate.Poll(240, true)); True(!gate.Poll(319, false)); True(gate.Poll(320, false));
+        True(!gate.Poll(400, false)); True(gate.Poll(410, true));
+    }),
     ("无效配置归一化", () =>
     {
         var s = new Settings { DeadZone = 1, SnapRadius = -1, CursorSpeed = double.NaN, PreferredController = "bad" }; s.Clamp(); Near(0.45, s.DeadZone); Near(20, s.SnapRadius); Near(1050, s.CursorSpeed); Equal("Auto", s.PreferredController);

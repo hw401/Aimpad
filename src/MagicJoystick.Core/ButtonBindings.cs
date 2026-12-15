@@ -18,6 +18,13 @@ public sealed class ButtonBindings
         [GamepadButton.Start, GamepadButton.None, GamepadButton.None, GamepadButton.None]
     ];
 
+    internal ButtonBindings Copy()
+    {
+        var copy = new ButtonBindings();
+        for (var i = 0; i < slots.Length; i++) slots[i].CopyTo(copy.slots[i], 0);
+        return copy;
+    }
+
     public ReadOnlySpan<GamepadButton> this[BindingAction action] => slots[(int)action];
 
     public BindingAction? OwnerOf(GamepadButton button)

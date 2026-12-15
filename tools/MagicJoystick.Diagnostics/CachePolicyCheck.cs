@@ -36,9 +36,23 @@ internal static class CachePolicyCheck
         var nearbyMatches = NearbyMatches(10, false, default, 30) && NearbyMatches(20, true, default, 40)
             && NearbyMatches(40, false, new(27, -4), 5) && NearbyMatches(10, false, new(7, -4), 4);
         var indexedFilter = CheckNestedFilter();
+        var random = new Random(17);
+        var dense = Enumerable.Range(0, 3000).Select(i => new Target(i.ToString(), "",
+            new(random.Next(-1800, 1800), random.Next(-1080, 1080), i % 97 == 0 ? 5000 : random.Next(4, 200),
+                random.Next(4, 240)), 10)).ToArray();
+        var grid = new ScanSnapshot([snapshot.Roots[0] with { Targets = dense }], 0, 10, "");
+        for (int i = 0; i < 150; ++i)
+        {
+            var origin = new Vec(random.Next(-2000, 2000), random.Next(-1200, 1200));
+            var radius = i % 6 == 0 ? 512 : random.Next(0, 600);
+            static nint Visible(Vec p) => p.X < -600 ? 0 : 10;
+            grid.CollectNearby(10, false, origin, radius, Visible, nearby);
+            nearbyMatches &= nearby.SequenceEqual(dense.Where(t => t.Bounds.EdgeDistance(origin) <= radius && Visible(t.Bounds.Center) == 10));
+        }
         var message = new UiaMessage("event", Change: new(ScanRefreshReason.Structure, StructureChangeType: 0,
             IsEnabled: false, X: 0), SubtreeResolved: false);
         var wireRoundTrip = JsonSerializer.Deserialize<UiaMessage>(message.Serialize()) == message;
+        wireRoundTrip &= CheckFrames(message);
         var passed = appDoesNotExpire && desktopDisabledWhileAppFocused && desktopRestoredOnFocus && taskbarAlwaysAvailable
             && desktopCacheNotDeleted && nearbyMatches && indexedFilter && wireRoundTrip;
         var result = new
@@ -51,6 +65,25 @@ internal static class CachePolicyCheck
         };
         DiagnosticHelpers.WriteJson(output, result);
         return passed ? 0 : 1;
+    }
+
+    private static bool CheckFrames(UiaMessage change)
+    {
+        var target = new WireTarget("控件", "名字🎮" + new string('测', 8192), -300, 4, 22.5, 12, -1);
+        var read = new NodeReadResult(target, UnknownType: true, RuntimeId: "id", Ancestors: ["父", "id"], IsContainer: true);
+        UiaMessage[] messages =
+        [
+            change,
+            new("progress", 500, -12, Node: new("id|Read", "GetUpdatedCache", 2, true), Phase: "GetUpdatedCache", Cycle: 32768),
+            new("progress", 500, -12, Node: new("id|Read", "GetUpdatedCache", 0, false, ReadCompleted: true, Read: read), Phase: "GetUpdatedCache", Cycle: 32768),
+            new("reply", 501, Scan: new(true, 1, 0, 0, 0, 0, 0, 9, Entries: [new(target, "id", ["父"], true)]))
+        ];
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        foreach (var item in messages) HostFrames.Write(writer, item);
+        stream.Position = 0;
+        using var reader = new BinaryReader(stream);
+        return messages.All(item => HostFrames.Read(reader).Serialize() == item.Serialize()) && stream.Position == stream.Length;
     }
 
     private static bool CheckNestedFilter()

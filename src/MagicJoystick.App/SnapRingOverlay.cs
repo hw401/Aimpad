@@ -37,6 +37,12 @@ internal sealed class SnapRingOverlay : IDisposable
     private readonly WndProcDelegate wndProc;
     private nint hwnd, memDc, dib, oldBitmap, bits;
     private int bufferSize;
+    private Bitmap? bitmap;
+    private Graphics? graphics;
+    private readonly SolidBrush fill = new(Color.Transparent);
+    private readonly Pen halo = new(Color.Transparent);
+    private readonly Pen outline = new(Color.Transparent);
+    private readonly Pen ring = new(Color.Transparent);
     private bool visible, disposed;
 
     internal SnapRingOverlay()
@@ -65,38 +71,8 @@ internal sealed class SnapRingOverlay : IDisposable
             Hide();
             return;
         }
-        var scale = double.IsFinite(dpiScale) && dpiScale > 0 ? dpiScale : 1.0;
-        var radiusPx = (float)(visual.RadiusDip * scale);
-        var strokePx = (float)Math.Clamp(3.0 * scale, 2.0, 6.0);
-        var haloPx = strokePx * 2.1f;
-        var size = Math.Clamp((((int)Math.Ceiling((radiusPx + haloPx + 4f) * 2f) + 1) & ~1), 32, 360);
-        if (!EnsureBuffer(size)) return;
-
-        using (var bitmap = new Bitmap(bufferSize, bufferSize, bufferSize * 4, PixelFormat.Format32bppPArgb, bits))
-        using (var g = Graphics.FromImage(bitmap))
-        {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.CompositingMode = CompositingMode.SourceCopy;
-            g.Clear(Color.Transparent);
-            g.CompositingMode = CompositingMode.SourceOver;
-
-            var alpha = Math.Clamp(visual.Opacity, 0.0, 1.0);
-            var cx = size / 2f;
-            var cy = size / 2f;
-            var rect = new RectangleF(cx - radiusPx, cy - radiusPx, radiusPx * 2f, radiusPx * 2f);
-
-            using (var fill = new SolidBrush(Color.FromArgb((int)Math.Round(18 * alpha), 0, 0, 0)))
-                g.FillEllipse(fill, rect);
-            using (var halo = new Pen(Color.FromArgb((int)Math.Round(48 * alpha), 0, 0, 0), haloPx))
-                g.DrawEllipse(halo, rect);
-            var outlinePx = strokePx * 0.55f;
-            var outset = (strokePx + outlinePx) / 2f;
-            using (var outline = new Pen(Color.FromArgb((int)Math.Round(230 * alpha), Color.White), outlinePx))
-                g.DrawEllipse(outline, RectangleF.Inflate(rect, outset, outset));
-            using (var ring = new Pen(Color.FromArgb((int)Math.Round(168 * alpha), 0, 0, 0), strokePx))
-                g.DrawEllipse(ring, rect);
-            g.Flush();
-        }
+        var size = DrawBuffer(visual, dpiScale);
+        if (size == 0) return;
 
         var screenDc = GetDC(0);
         try
@@ -124,6 +100,45 @@ internal sealed class SnapRingOverlay : IDisposable
             SetWindowPos(hwnd, HwndTopMost, 0, 0, 0, 0, SwpNoActivate | SwpNoMove | SwpNoSize | SwpShowWindow);
             visible = true;
         }
+    }
+
+    // Draw independently of presentation so the smoke test can exercise
+    // resizing and resource reuse without showing a desktop overlay.
+    internal int DrawBuffer(SnapVisualState visual, double dpiScale)
+    {
+        if (disposed) return 0;
+        var scale = double.IsFinite(dpiScale) && dpiScale > 0 ? dpiScale : 1.0;
+        var radiusPx = (float)(visual.RadiusDip * scale);
+        var strokePx = (float)Math.Clamp(3.0 * scale, 2.0, 6.0);
+        var haloPx = strokePx * 2.1f;
+        var size = Math.Clamp((((int)Math.Ceiling((radiusPx + haloPx + 4f) * 2f) + 1) & ~1), 32, 360);
+        if (!EnsureBuffer(size)) return 0;
+
+        var g = graphics!;
+        g.CompositingMode = CompositingMode.SourceCopy;
+        g.Clear(Color.Transparent);
+        g.CompositingMode = CompositingMode.SourceOver;
+
+        var alpha = Math.Clamp(visual.Opacity, 0.0, 1.0);
+        var cx = size / 2f;
+        var cy = size / 2f;
+        var rect = new RectangleF(cx - radiusPx, cy - radiusPx, radiusPx * 2f, radiusPx * 2f);
+
+        fill.Color = Color.FromArgb((int)Math.Round(18 * alpha), 0, 0, 0);
+        g.FillEllipse(fill, rect);
+        halo.Color = Color.FromArgb((int)Math.Round(48 * alpha), 0, 0, 0);
+        halo.Width = haloPx;
+        g.DrawEllipse(halo, rect);
+        var outlinePx = strokePx * 0.55f;
+        var outset = (strokePx + outlinePx) / 2f;
+        outline.Color = Color.FromArgb((int)Math.Round(230 * alpha), Color.White);
+        outline.Width = outlinePx;
+        g.DrawEllipse(outline, RectangleF.Inflate(rect, outset, outset));
+        ring.Color = Color.FromArgb((int)Math.Round(168 * alpha), 0, 0, 0);
+        ring.Width = strokePx;
+        g.DrawEllipse(ring, rect);
+        g.Flush();
+        return size;
     }
 
     internal void Hide()
@@ -159,11 +174,18 @@ internal sealed class SnapRingOverlay : IDisposable
         if (dib == 0 || bits == 0) { ReleaseBuffer(); return false; }
         oldBitmap = SelectObject(memDc, dib);
         bufferSize = nextSize;
+        bitmap = new Bitmap(bufferSize, bufferSize, bufferSize * 4, PixelFormat.Format32bppPArgb, bits);
+        graphics = Graphics.FromImage(bitmap);
+        graphics.SmoothingMode = SmoothingMode.AntiAlias;
         return true;
     }
 
     private void ReleaseBuffer()
     {
+        graphics?.Dispose();
+        graphics = null;
+        bitmap?.Dispose();
+        bitmap = null;
         if (memDc != 0 && oldBitmap != 0) { SelectObject(memDc, oldBitmap); oldBitmap = 0; }
         if (dib != 0) { DeleteObject(dib); dib = 0; }
         if (memDc != 0) { DeleteDC(memDc); memDc = 0; }
@@ -182,6 +204,10 @@ internal sealed class SnapRingOverlay : IDisposable
     {
         if (disposed) return;
         disposed = true;
+        fill.Dispose();
+        halo.Dispose();
+        outline.Dispose();
+        ring.Dispose();
         ReleaseBuffer();
         if (hwnd != 0) { DestroyWindow(hwnd); hwnd = 0; }
         UnregisterClassW(className, instance);

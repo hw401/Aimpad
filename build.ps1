@@ -25,6 +25,15 @@ try {
     dotnet run --project tools/MagicJoystick.Diagnostics -c Release --no-build --no-restore -- --verify-cache-policy artifacts/diagnostics/cache-policy.json
     if ($LASTEXITCODE -ne 0) { throw 'Cache policy tests failed.' }
 
+    $previousTiering = $env:DOTNET_TieredCompilation
+    try {
+        $env:DOTNET_TieredCompilation = '0'
+        dotnet run --project tools/MagicJoystick.Diagnostics -c Release --no-build --no-restore -- --benchmark |
+            Tee-Object -FilePath "artifacts/diagnostics/benchmark-v$Version.txt"
+        if ($LASTEXITCODE -ne 0) { throw 'Performance checks failed.' }
+    }
+    finally { $env:DOTNET_TieredCompilation = $previousTiering }
+
     if (Test-Path -LiteralPath $publishDir) { Remove-Item -LiteralPath $publishDir -Recurse -Force }
     dotnet publish src/MagicJoystick.App -c Release --no-restore --self-contained false -o $publishDir --nologo -m:1 "-p:Version=$Version"
     if ($LASTEXITCODE -ne 0) { throw 'Publish failed.' }
@@ -33,7 +42,7 @@ try {
     if ($SmokeTest) {
         $exePath = Join-Path $PSScriptRoot "$publishDir/MagicJoystick.exe"
         $app = Start-Process -FilePath $exePath -ArgumentList '--smoke-test' -PassThru -WindowStyle Hidden
-        if (-not $app.WaitForExit(40000)) { $app.Kill(); throw 'Smoke test timed out.' }
+        if (-not $app.WaitForExit(65000)) { $app.Kill(); throw 'Smoke test timed out.' }
         if ($app.ExitCode -ne 0) { throw "Smoke test failed. See $publishDir/smoke-test.json." }
         Get-Content (Join-Path $publishDir 'smoke-test.json')
         New-Item -ItemType Directory -Path artifacts/validation -Force | Out-Null

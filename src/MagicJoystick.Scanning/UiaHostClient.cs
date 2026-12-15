@@ -56,14 +56,15 @@ public sealed class UiaHostClient(bool shellOnly, Action<UiaMessage> changed, bo
             process = current;
             Volatile.Write(ref processId, current.Id);
             var currentGeneration = Interlocked.Increment(ref generation);
-            _ = Task.Run(async () =>
+            _ = Task.Factory.StartNew(() =>
             {
                 try
                 {
-                    while (await current.StandardOutput.ReadLineAsync() is { } line)
+                    using var reader = new BinaryReader(new BufferedStream(current.StandardOutput.BaseStream, 16384));
+                    while (currentGeneration == Generation)
                     {
-                        var message = JsonSerializer.Deserialize<UiaMessage>(line);
-                        if (message is null || currentGeneration != Generation) continue;
+                        var message = HostFrames.Read(reader);
+                        if (currentGeneration != Generation) continue;
                         if (message.Kind == "event") changed(message);
                         else if (message.Kind == "progress" && replies.ContainsKey(message.Id))
                         {
@@ -73,7 +74,7 @@ public sealed class UiaHostClient(bool shellOnly, Action<UiaMessage> changed, bo
                         else if (message.Kind == "reply" && replies.TryRemove(message.Id, out var pending)) pending.TrySetResult(message);
                     }
                 }
-                catch (Exception ex) when (ex is IOException or ObjectDisposedException or JsonException) { }
+                catch (Exception ex) when (ex is IOException or ObjectDisposedException or JsonException or InvalidDataException or FormatException) { }
                 finally
                 {
                     if (currentGeneration == Generation)
@@ -83,7 +84,7 @@ public sealed class UiaHostClient(bool shellOnly, Action<UiaMessage> changed, bo
                         foreach (var pending in replies.Values) pending.TrySetException(new UiaNoResponseException("UIA host exited"));
                     }
                 }
-            });
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             _ = Task.Run(async () => { try { await current.StandardError.ReadToEndAsync(); } catch (Exception) { } });
             var initialized = Exchange(new(0, "initialize", ShellOnly: shellOnly, OwnerProcessId: Environment.ProcessId), cancelled, timeoutMs);
             focusSubscribed = initialized.FocusSubscribed;

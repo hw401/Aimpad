@@ -55,6 +55,7 @@ public sealed partial class MainWindow
         try
         {
             if (saveTimer.IsRunning || saveWarning is not null) SaveSettings();
+            saveWarning = store.Flush();
             if (saveWarning is not null) { RestoreWindow(); return; }
             // Never elevate automatically on focus changes. Only the explicit
             // tray command or settings button may display the Windows UAC prompt.

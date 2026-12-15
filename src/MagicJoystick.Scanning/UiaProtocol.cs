@@ -34,10 +34,43 @@ public sealed record NodeRecovery(Dictionary<string, int> Failures, Dictionary<s
 {
     public static NodeRecovery Empty() => new(new(), new());
 
+    // Only the receiving side requests partial snapshots. Keep success order
+    // and first-bounds-wins identical to CollectCachedTargets, even on replay.
+    private sealed class ColdBuffer
+    {
+        private readonly HashSet<Box> seen = new();
+        internal readonly List<CachedTarget> Entries = new();
+        internal void Add(NodeReadResult read)
+        {
+            if (read.Target is not { } wire) return;
+            var target = wire.ToTarget();
+            if (seen.Add(target.Bounds)) Entries.Add(new(target, read.RuntimeId, read.Ancestors ?? [], read.IsContainer));
+        }
+    }
+
+    private ColdBuffer? partial;
+    internal CachedTarget[] PartialEntries()
+    {
+        if (partial is null)
+        {
+            partial = new();
+            foreach (var read in Reads.Values) partial.Add(read);
+        }
+        return partial.Entries.ToArray();
+    }
+
     public void Apply(NodeProgress node)
     {
         if (node.Failed) Failures[node.Key] = Math.Max(Failures.GetValueOrDefault(node.Key), node.Attempt);
-        if (node.ReadCompleted && node.Read is not null) Reads[node.Key] = node.Read;
+        if (node.ReadCompleted && node.Read is not null)
+        {
+            if (!Reads.TryAdd(node.Key, node.Read))
+            {
+                Reads[node.Key] = node.Read;
+                partial = null;
+            }
+            else partial?.Add(node.Read);
+        }
     }
 
     public int Retries => Failures.Count;
@@ -84,7 +117,7 @@ public sealed record WireScan(bool Complete, int Visited, int PendingDepth,
 
     public CachedTarget[] GetEntries(NodeRecovery recovery) => Complete
         ? Array.ConvertAll(Entries ?? throw new InvalidDataException("Missing final scan entries"), value => value.ToCachedTarget())
-        : recovery.CollectCachedTargets();
+        : recovery.PartialEntries();
 
     public RootScanSnapshot ToSnapshot(ScanRoot root, nint foreground, CachedTarget[] entries, Target[] targets) => new(root,
         targets, Environment.TickCount64, foreground, Complete,
