@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using MagicJoystick.Scanning;
 using Microsoft.Win32.SafeHandles;
@@ -31,13 +32,25 @@ internal static class InputAccess
 
     internal static bool StartElevated()
     {
-        var path = Environment.ProcessPath;
+        var path = ResolveLaunchPath();
         if (path is null || Elevated) return false;
         using var next = Process.Start(new ProcessStartInfo(path, RestartArgument)
         {
             Verb = "runas", UseShellExecute = true, WorkingDirectory = AppContext.BaseDirectory
         });
         return next is not null;
+    }
+
+    private static string? ResolveLaunchPath()
+    {
+        if (PackageIdentity.IsPackaged)
+        {
+            var alias = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Microsoft", "WindowsApps", "MagicJoystick.exe");
+            if (File.Exists(alias)) return alias;
+        }
+        return Environment.ProcessPath;
     }
 
     [DllImport("kernel32.dll")] private static extern SafeProcessHandle OpenProcess(uint access, bool inherit, uint pid);

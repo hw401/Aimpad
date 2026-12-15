@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
@@ -7,12 +9,26 @@ namespace MagicJoystick.App;
 
 public sealed partial class MainWindow
 {
+    private Task? startupLoadTask;
+
     private void InitializeStartup()
     {
         if (!smokeTest) Root.Loaded += FirstRun;
+        if (smokeTest)
+        {
+            StartupSwitch.IsOn = false;
+            StartupSwitch.Toggled += StartupToggled;
+            return;
+        }
+        if (PackageIdentity.IsPackaged)
+        {
+            StartupSwitch.IsEnabled = false;
+            startupLoadTask = InitializePackagedStartupAsync();
+            return;
+        }
         try
         {
-            StartupSwitch.IsOn = !smokeTest && StartupRegistration.Load();
+            StartupSwitch.IsOn = StartupRegistration.Load();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
@@ -21,6 +37,26 @@ public sealed partial class MainWindow
             return;
         }
         StartupSwitch.Toggled += StartupToggled;
+    }
+
+    private async Task InitializePackagedStartupAsync()
+    {
+        try
+        {
+            var enabled = await StartupRegistration.LoadPackagedAsync();
+            if (closed) return;
+            updatingStartup = true;
+            try { StartupSwitch.IsOn = enabled; }
+            finally { updatingStartup = false; }
+            StartupSwitch.IsEnabled = true;
+            StartupSwitch.Toggled += StartupToggled;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException or COMException)
+        {
+            if (closed) return;
+            startupError = "读取自启动设置失败，" + ex.Message;
+            StartupSwitch.IsEnabled = false;
+        }
     }
 
     private void FirstRun(object sender, RoutedEventArgs args)
@@ -72,6 +108,7 @@ public sealed partial class MainWindow
 
     private async void AskAboutStartup()
     {
+        if (startupLoadTask is not null) await startupLoadTask;
         if (closed || exitRequested || settings.StartupPrompted || !StartupSwitch.IsEnabled || StartupSwitch.IsOn) return;
         var choice = await StartupDialog().ShowAsync();
         if (closed || exitRequested) return;
@@ -80,19 +117,30 @@ public sealed partial class MainWindow
         SaveSettings();
     }
 
-    private void StartupToggled(object sender, RoutedEventArgs args)
+    private async void StartupToggled(object sender, RoutedEventArgs args)
     {
         if (updatingStartup) return;
+        var desired = StartupSwitch.IsOn;
         try
         {
-            if (!smokeTest) StartupRegistration.Set(StartupSwitch.IsOn);
+            if (!smokeTest)
+            {
+                if (PackageIdentity.IsPackaged)
+                {
+                    StartupSwitch.IsEnabled = false;
+                    try { await StartupRegistration.SetPackagedAsync(desired); }
+                    finally { if (!closed) StartupSwitch.IsEnabled = true; }
+                }
+                else StartupRegistration.Set(desired);
+            }
             startupError = null;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException or ArgumentException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException or ArgumentException or COMException)
         {
+            if (closed) return;
             startupError = "更改自启动设置失败，" + ex.Message;
             updatingStartup = true;
-            try { StartupSwitch.IsOn = !StartupSwitch.IsOn; }
+            try { StartupSwitch.IsOn = !desired; }
             finally { updatingStartup = false; }
         }
     }

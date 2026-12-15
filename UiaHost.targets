@@ -1,9 +1,13 @@
 <Project>
   <PropertyGroup>
     <UiaHostOutput>$(MSBuildThisFileDirectory)src\MagicJoystick.UiaHost\bin\$(Configuration)\net10.0-windows10.0.26100.0\win-x64\</UiaHostOutput>
+    <_UiaHostAdditionalProperties Condition="'$(SelfContained)' == 'true'">SelfContained=true</_UiaHostAdditionalProperties>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="$(MSBuildThisFileDirectory)src\MagicJoystick.UiaHost\MagicJoystick.UiaHost.csproj" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)src\MagicJoystick.UiaHost\MagicJoystick.UiaHost.csproj"
+                      ReferenceOutputAssembly="false"
+                      Private="false"
+                      AdditionalProperties="$(_UiaHostAdditionalProperties)" />
   </ItemGroup>
   <Target Name="CopyUiaHost" AfterTargets="Build">
     <ItemGroup><_UiaHostFiles Include="$(UiaHostOutput)MagicJoystick.UiaHost.*" Exclude="$(UiaHostOutput)*.pdb" /></ItemGroup>
@@ -17,6 +21,15 @@
         <RelativePath>%(Filename)%(Extension)</RelativePath>
         <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
       </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+  <Target Name="IncludeUiaHostInAppxPayload" BeforeTargets="_ComputeAppxPackagePayload" Condition="'$(AppxPackage)' == 'true'">
+    <Error Condition="!Exists('$(UiaHostOutput)MagicJoystick.UiaHost.exe')" Text="Build the UIA host before packaging." />
+    <ItemGroup>
+      <_UiaHostAppx Include="$(UiaHostOutput)MagicJoystick.UiaHost.*" Exclude="$(UiaHostOutput)*.pdb" />
+      <AppxPackagePayload Include="@(_UiaHostAppx)">
+        <TargetPath>%(Filename)%(Extension)</TargetPath>
+      </AppxPackagePayload>
     </ItemGroup>
   </Target>
 </Project>

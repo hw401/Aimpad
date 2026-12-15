@@ -52,7 +52,7 @@ public sealed partial class MainWindow : Window
     private nint cachedFilterWindow = -1;
     private string? filterMessage;
     private (string? Controller, string? Action, string? Scan, string? Filter, string? Warning) lastStatus;
-    private readonly SettingsStore store = new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MagicJoystick", "settings.json"));
+    private readonly SettingsStore store = new(Path.Combine(PackageIdentity.DataDirectory, "settings.json"));
     private int saveRevision;
     private string? saveWarning;
 

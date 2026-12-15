@@ -3,9 +3,11 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <DefaultLanguage>zh-CN</DefaultLanguage>
     <UseWinUI>true</UseWinUI>
-    <WindowsPackageType>None</WindowsPackageType>
-    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <WindowsPackageType Condition="'$(WindowsPackageType)' == ''">None</WindowsPackageType>
+    <SelfContained Condition="'$(WindowsPackageType)' == 'MSIX' and '$(SelfContained)' == ''">true</SelfContained>
+    <WindowsAppSDKSelfContained Condition="'$(WindowsAppSDKSelfContained)' == ''">true</WindowsAppSDKSelfContained>
     <WindowsAppSdkDeploymentManagerInitialize>false</WindowsAppSdkDeploymentManagerInitialize>
     <Platforms>x64</Platforms>
     <PlatformTarget>x64</PlatformTarget>
@@ -16,6 +18,13 @@
     <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>
     <AssemblyName>MagicJoystick</AssemblyName>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(WindowsPackageType)' == 'MSIX'">
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <AppxBundle Condition="'$(AppxBundle)' == ''">Never</AppxBundle>
+    <GenerateAppInstallerFile Condition="'$(GenerateAppInstallerFile)' == ''">False</GenerateAppInstallerFile>
+    <AppxSymbolPackageEnabled Condition="'$(AppxSymbolPackageEnabled)' == ''">False</AppxSymbolPackageEnabled>
+    <AppxPackageSigningEnabled Condition="'$(AppxPackageSigningEnabled)' == '' and '$(PackageCertificateKeyFile)' == ''">False</AppxPackageSigningEnabled>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\MagicJoystick.Core\MagicJoystick.Core.csproj" />
     <ProjectReference Include="..\MagicJoystick.Scanning\MagicJoystick.Scanning.csproj" />
@@ -25,10 +34,11 @@
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.4654" PrivateAssets="all" />
     <Content Include="Assets\AppIcon.ico" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\AppIcon.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\Store\*.png" Condition="'$(WindowsPackageType)' == 'MSIX'" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <!-- The unpackaged WinUI compiler copies these to bin but does not mark them for
        dotnet publish. Include compiled pages and the app's PRI in every published folder. -->
-  <Target Name="IncludeWinUIResourcesInPublish" AfterTargets="ComputeFilesToPublish">
+  <Target Name="IncludeWinUIResourcesInPublish" AfterTargets="ComputeFilesToPublish" Condition="'$(WindowsPackageType)' == 'None'">
     <Error Condition="!Exists('$(TargetDir)$(AssemblyName).pri')" Text="The WinUI resource index was not generated. Build the application before publishing." />
     <ItemGroup>
       <_WinUIPublishResources Include="$(TargetDir)**\*.xbf;$(TargetDir)$(AssemblyName).pri" />
@@ -36,6 +46,30 @@
         <RelativePath>%(RecursiveDir)%(Filename)%(Extension)</RelativePath>
         <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
       </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+  <!-- Allow overriding manifest version and Store identity properties without mutating source files. -->
+  <Target Name="StageCustomAppxManifest" BeforeTargets="_ValidatePresenceOfAppxManifestItems;_GenerateAppxManifest"
+          Condition="'$(WindowsPackageType)' == 'MSIX' and ('$(MsixVersion)' != '' or '$(MsixPackageName)' != '' or '$(MsixPublisher)' != '' or '$(MsixPublisherDisplayName)' != '')">
+    <PropertyGroup>
+      <_StagedAppxManifest>$(IntermediateOutputPath)Staged.Package.appxmanifest</_StagedAppxManifest>
+    </PropertyGroup>
+    <Copy SourceFiles="Package.appxmanifest" DestinationFiles="$(_StagedAppxManifest)" />
+    <XmlPoke Condition="'$(MsixVersion)' != ''" XmlInputPath="$(_StagedAppxManifest)"
+             Namespaces="&lt;Namespace Prefix='m' Uri='http://schemas.microsoft.com/appx/manifest/foundation/windows10' /&gt;"
+             Query="/m:Package/m:Identity/@Version" Value="$(MsixVersion)" />
+    <XmlPoke Condition="'$(MsixPackageName)' != ''" XmlInputPath="$(_StagedAppxManifest)"
+             Namespaces="&lt;Namespace Prefix='m' Uri='http://schemas.microsoft.com/appx/manifest/foundation/windows10' /&gt;"
+             Query="/m:Package/m:Identity/@Name" Value="$(MsixPackageName)" />
+    <XmlPoke Condition="'$(MsixPublisher)' != ''" XmlInputPath="$(_StagedAppxManifest)"
+             Namespaces="&lt;Namespace Prefix='m' Uri='http://schemas.microsoft.com/appx/manifest/foundation/windows10' /&gt;"
+             Query="/m:Package/m:Identity/@Publisher" Value="$(MsixPublisher)" />
+    <XmlPoke Condition="'$(MsixPublisherDisplayName)' != ''" XmlInputPath="$(_StagedAppxManifest)"
+             Namespaces="&lt;Namespace Prefix='m' Uri='http://schemas.microsoft.com/appx/manifest/foundation/windows10' /&gt;"
+             Query="/m:Package/m:Properties/m:PublisherDisplayName" Value="$(MsixPublisherDisplayName)" />
+    <ItemGroup>
+      <AppxManifest Remove="@(AppxManifest)" />
+      <AppxManifest Include="$(_StagedAppxManifest)" />
     </ItemGroup>
   </Target>
   <Import Project="..\..\UiaHost.targets" />
