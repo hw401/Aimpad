@@ -36,7 +36,6 @@ public sealed partial class MainWindow : Window
     private readonly nint handle;
     private readonly WindowMessageSink messages;
     private readonly List<string> startupWarnings = new();
-    private readonly string[] detectedGameFolders;
     private Controllers? controllers;
     private SnapRingOverlay? snapRing;
     private Forms.NotifyIcon? tray;
@@ -65,7 +64,8 @@ public sealed partial class MainWindow : Window
         if (!smokeTest) PackageIdentity.MigrateLegacySettingsIfNeeded();
         settings = LoadSettings();
         L.SetLanguage(settings.Language);
-        var discovery = Task.Run(GameFolderDiscovery.Discover);
+        var discovery = settings.AutoDetectGameFolders && settings.DetectedGameFolders is null
+            ? Task.Run(GameFolderDiscovery.Discover) : null;
         model = new SettingsViewModel(settings);
         InitializeComponent();
         SmokeTrace("XAML initialized");
@@ -82,15 +82,9 @@ public sealed partial class MainWindow : Window
         else Root.Background = (Brush)Application.Current.Resources["ApplicationPageBackgroundThemeBrush"];
         ResizeAndCenter();
         // Overlap disk discovery with XAML initialization. Never scan a game before filtering is ready.
-        detectedGameFolders = discovery.GetAwaiter().GetResult();
-        filterSnapshot = CopyFilter();
-        scanner = new TargetScanner(skipApplication: window => IsFiltered(window, out _));
-        FilterSteamSwitch.IsOn = settings.FilterSteam;
-        FilterSteamSwitch.Toggled += (_, _) =>
-        {
-            settings.FilterSteam = FilterSteamSwitch.IsOn;
-            model.NotifyWhitelistChanged();
-        };
+        if (discovery is not null) settings.DetectedGameFolders = [.. discovery.GetAwaiter().GetResult()];
+        filterSnapshot = settings.Copy();
+        scanner = new TargetScanner(skipApplication: window => FilterMode(window, out _) != AppFilterMode.Normal, startPaused: true);
         SmokeTrace("Scanner started");
         timer = DispatcherQueue.CreateTimer();
         timer.Interval = TimeSpan.FromMilliseconds(150);
@@ -103,6 +97,8 @@ public sealed partial class MainWindow : Window
         Closed += OnClosed;
         ready = true;
         Navigation.SelectedItem = OverviewItem;
+        // Persist discovery even if controller initialization later raises a warning.
+        if (discovery is not null && startupWarnings.Count == 0) SaveSettings();
         InitializeNative(iconPath);
         ApplyLocalization();
         AppWindow.Closing += OnWindowClosing;
@@ -170,7 +166,7 @@ public sealed partial class MainWindow : Window
         var dispatcher = DispatcherQueue;
         DispatcherQueueHandler present = PresentInput;
         runtime = new InputRuntime(scanner, controllers, settings, handle, smokeTest,
-            window => (IsFiltered(window, out var name), name), HasFilteredFullscreen,
+            window => (FilterMode(window, out var name), name), FindFilteredFullscreen,
             () => dispatcher.TryEnqueue(() => { if (!closed) model.SnapEnabled = !model.SnapEnabled; }),
             () => dispatcher.TryEnqueue(() => { if (!closed) { RestoreWindow(); Native.SetForegroundWindow(handle); } }),
             () => dispatcher.TryEnqueue(present));
@@ -201,7 +197,8 @@ public sealed partial class MainWindow : Window
 
     private void UpdateSnapStatus()
     {
-        var status = model.SnapEnabled ? L.Get("SnapStatusOn") : L.Get("SnapStatusOff");
+        var status = filterMessage is not null ? L.Get("ActionPaused") :
+            model.SnapEnabled ? L.Get("SnapStatusOn") : L.Get("SnapStatusOff");
         traySnap.Checked = model.SnapEnabled;
         SnapStatus.Text = "● " + status;
         SnapStatus.Opacity = model.SnapEnabled ? 1 : 0.65;
@@ -245,7 +242,7 @@ public sealed partial class MainWindow : Window
         OverviewPanel.Visibility = page == "Overview" ? Visibility.Visible : Visibility.Collapsed;
         SettingsPanel.Visibility = page == "Settings" ? Visibility.Visible : Visibility.Collapsed;
         BindingsPanel.Visibility = page == "Bindings" ? Visibility.Visible : Visibility.Collapsed;
-        WhitelistPanel.Visibility = page == "Whitelist" ? Visibility.Visible : Visibility.Collapsed;
+        AppFiltersPanel.Visibility = page == "AppFilters" ? Visibility.Visible : Visibility.Collapsed;
         AppSettingsPanel.Visibility = page == "AppSettings" ? Visibility.Visible : Visibility.Collapsed;
         UpdatePageTitle(page);
         PageScroll.ChangeView(null, 0, null, true);
@@ -268,13 +265,15 @@ public sealed partial class MainWindow : Window
         if (property == nameof(SettingsViewModel.SnapEnabled)) UpdateSnapStatus();
         var reset = property == nameof(SettingsViewModel.ControllerIndex) || property == nameof(Settings.Bindings);
         if (property == nameof(Settings.Bindings)) RefreshBindingChoices();
-        var refilter = property == nameof(SettingsViewModel.AutoDetectGameFolders) || property == "Whitelist";
+        var refilter = property is nameof(SettingsViewModel.AutoDetectGameFolders) or "AppFilters";
         if (refilter)
         {
             cachedFilterWindow = -1;
-            filterSnapshot = CopyFilter();
+            filterSnapshot = settings.Copy();
             scanner.RequestRefresh(ScanRefreshReason.ContextChanged);
-            RefreshWhitelistUi();
+            RefreshFiltersUi();
+            if (property == nameof(SettingsViewModel.AutoDetectGameFolders) && settings.AutoDetectGameFolders &&
+                settings.DetectedGameFolders is null) RefreshGameFolders();
         }
         runtime?.Configure(settings, reset, refilter);
         UpdateGuideLabels();

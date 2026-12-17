@@ -6,23 +6,23 @@ namespace Aimpad.App;
 
 public sealed partial class MainWindow
 {
-    private bool IsFiltered(nint window, out string? name)
+    private AppFilterMode FilterMode(nint window, out string? name)
     {
         (name, var path) = window != 0 ? NativeWindows.TryGetProcessInfo(window) : (null, null);
-        return AppFilterPolicy.IsSnapDisabled(name, path, filterSnapshot, detectedGameFolders);
+        return AppFilterPolicy.Evaluate(name, path, filterSnapshot);
     }
 
-    private bool HasFilteredFullscreen()
+    private string? FindFilteredFullscreen()
     {
         var filter = filterSnapshot;
-        if (!filter.FilterSteam && filter.DisabledApps.Count == 0 && filter.GameFolders.Count == 0 &&
-            (!filter.AutoDetectGameFolders || detectedGameFolders.Length == 0)) return false;
-        var blocked = false;
+        if (filter.DisabledApps.Count == 0 && filter.GameFolders.Count == 0 &&
+            !filter.AutoDetectGameFolders) return null;
+        string? blocked = null;
         NativeWindows.EnumWindows((window, parameter) =>
         {
-            if (window != handle && Native.IsFullscreen(window) && IsFiltered(window, out _))
-                blocked = true;
-            return !blocked;
+            if (window != handle && Native.IsFullscreen(window) && FilterMode(window, out var name) == AppFilterMode.Pause)
+                blocked = name ?? L.Get("UnknownProcess");
+            return blocked is null;
         }, 0);
         return blocked;
     }
@@ -50,20 +50,21 @@ public sealed partial class MainWindow
             tutorial.Tick(frame.Connected ? frame.State : default, now, dt);
             return;
         }
-        if (frame.Connected && !smokeTest && taskManagerRestricted && !accessNotified) NotifyInputAccess();
+        if (frame.Connected && !frame.Filtered && !smokeTest && taskManagerRestricted && !accessNotified) NotifyInputAccess();
         snapRing?.Update(frame.Visual, frame.Scale);
         if (now - lastUi < 150) return;
         lastUi = now;
         var name = frame.Name;
-        filterMessage = frame.Filtered ? L.Format("FilterStatusActive", frame.Process ?? L.Get("UnknownProcess")) : null;
-        var action = frame.Connected ? frame.Action : L.Get("ActionWaiting");
-        var scan = scanner.Snapshot.Status;
+        filterMessage = frame.BlockingApp is { } app ? L.Format("FilterStatusActive", app) : null;
+        var action = frame.Filtered ? L.Get("ActionPaused") : frame.Connected ? frame.Action : L.Get("ActionWaiting");
+        var scan = frame.Filtered ? L.Get("ScanPaused") : scanner.Snapshot.Status;
         var warning = accessWarning ?? startupError ?? frame.Error ?? saveWarning ?? (startupWarnings.Count > 0 ? string.Join(" ", startupWarnings) : null);
         if (name != lastStatus.Controller) ControllerStatus.Text = name;
         if (action != lastStatus.Action) ActionStatus.Text = action;
         if (scan != lastStatus.Scan) ScanStatus.Text = scan;
         if (filterMessage != lastStatus.Filter)
         {
+            UpdateSnapStatus();
             FilterStatus.Visibility = filterMessage is null ? Visibility.Collapsed : Visibility.Visible;
             if (filterMessage is not null) FilterStatus.Text = filterMessage;
         }

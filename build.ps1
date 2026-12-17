@@ -50,7 +50,8 @@ try {
         dotnet publish src/Aimpad.App -c Release --no-restore --self-contained false -o $publishDir --nologo -m:1 "-p:Version=$Version"
         if ($LASTEXITCODE -ne 0) { throw 'Publish failed.' }
         Copy-Item -Path README*.md -Destination $publishDir -Force
-        Copy-Item -LiteralPath docs -Destination $publishDir -Recurse -Force
+        New-Item -ItemType Directory -Path "$publishDir/docs" -Force | Out-Null
+        Copy-Item -LiteralPath docs/media -Destination "$publishDir/docs" -Recurse -Force
         if ($SmokeTest) {
             $exePath = Join-Path $PSScriptRoot "$publishDir/Aimpad.exe"
             $app = Start-Process -FilePath $exePath -ArgumentList '--smoke-test' -PassThru -WindowStyle Hidden
@@ -65,7 +66,7 @@ try {
             Move-Item -LiteralPath (Join-Path $publishDir 'smoke-app-settings.png') -Destination artifacts/validation/smoke-app-settings.png -Force
             Move-Item -LiteralPath (Join-Path $publishDir 'smoke-help.png') -Destination artifacts/validation/smoke-help.png -Force
             Move-Item -LiteralPath (Join-Path $publishDir 'smoke-conflict.png') -Destination artifacts/validation/smoke-conflict.png -Force
-            Move-Item -LiteralPath (Join-Path $publishDir 'smoke-whitelist.png') -Destination artifacts/validation/smoke-whitelist.png -Force
+            Move-Item -LiteralPath (Join-Path $publishDir 'smoke-filters.png') -Destination artifacts/validation/smoke-filters.png -Force
             Move-Item -LiteralPath (Join-Path $publishDir 'smoke-trace.log') -Destination artifacts/validation/smoke-trace.log -Force
             Get-ChildItem -Path $publishDir -Filter 'smoke-*' -File | Move-Item -Destination artifacts/validation -Force
         }

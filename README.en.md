@@ -57,17 +57,14 @@ Every button mapped to left-click works the same way. **Tap and release** to cli
 
 - **Button settings (键位设置)** allow up to four buttons per action. Each button can belong to only one action. A conflict dialog shows the button and both actions. Choose **保留原有设定** to keep the original or **使用新设定** to move the button to the new action.
 - **Navigation (导航设置)** lets you tune dead zones, snap distance, direction tolerance, long-press duration and inertia. Use Y / △ to turn snapping off temporarily.
-- **App exclusions (应用白名单)** match process names, executables and game folders. Steam and steamwebhelper are excluded by default. Scanning and snapping pause while these apps are active. You can still move, click and scroll. Steam has its own switch.
+- **App filters** match a process name or executable path. **Skip control scanning** keeps controller input active without scanning or snapping to the app’s controls. **Disable controller mappings** pauses all scanning, snapping and controller mappings while the app has focus or is fullscreen on any monitor. Add the same entry to the other group to move it.
+- **Game folders** apply the full pause by default. Aimpad finds libraries on first launch. Select **Refresh** after adding or moving a library. Manually added folders stay on the list.
 - **App settings (应用设置)** control startup and tray behavior. By default, closing the window keeps the app running. Double-click the tray icon to restore it or right-click to quit. Settings are saved to `%LOCALAPPDATA%\Aimpad\settings.json`.
 
 ## Troubleshooting
 
 **Can't click in Task Manager?** Windows may restrict input if Task Manager has higher privileges. Open the panel with Menu / Options and choose **应用设置 → 以管理员身份重启**, or use the tray menu. Approve the Windows prompt manually. Elevation applies to this session only. The controller cannot operate the UAC secure desktop.
 
-**No snap targets?** Aimpad uses Windows UI Automation to find controls in the active window, desktop icons and taskbars across monitors. Some games, canvases and webpages expose no controls. Use the left stick to move freely and check the snap toggle and exclusions. There is no virtual keyboard or text entry.
+**No snap targets?** Aimpad uses Windows UI Automation to find controls in the active window, desktop icons and taskbars across monitors. Some games, canvases and webpages expose no controls. Use the left stick to move freely and check the snap toggle and app filters. There is no virtual keyboard or text entry.
 
 **Missing or duplicate input?** Check desktop mappings in Steam Input or DS4Windows, hidden devices in HidHide and the preferred controller in navigation settings. Release all controls after reconnecting. Hardware and Bluetooth driver coverage is still incomplete.
-
-## Build
-
-Install the .NET 10 SDK on Windows x64 and run `.\build.ps1` from the project root. The output folder and ZIP archive are in `artifacts\`. See the [technical notes and diagnostics (Chinese)](docs/technical.md).

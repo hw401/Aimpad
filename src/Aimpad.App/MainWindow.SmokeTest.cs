@@ -167,9 +167,30 @@ public sealed partial class MainWindow
             SettingChanged(nameof(Settings.Bindings));
             await Task.Delay(80);
             await SaveScreenshot("smoke-help.png");
-            Navigation.SelectedItem = WhitelistItem;
+            Navigation.SelectedItem = AppFiltersItem;
             await Task.Delay(180);
-            await SaveScreenshot("smoke-whitelist.png");
+            await SaveScreenshot("smoke-filters.png");
+            var originalFilters = settings.Copy();
+            const string probeApp = "AimpadFilterProbe.exe";
+            SkipScanInput.Text = probeApp;
+            AddAppClick(AddSkipScanButton, new RoutedEventArgs());
+            var filtersBound = AppFiltersPanel.Visibility == Visibility.Visible &&
+                AppFilterPolicy.Evaluate(probeApp, null, filterSnapshot) == AppFilterMode.SkipAppScan;
+            AppInput.Text = probeApp;
+            AddAppClick(AddAppButton, new RoutedEventArgs());
+            filtersBound &= !settings.ScanDisabledApps.Contains(probeApp) &&
+                AppFilterPolicy.Evaluate(probeApp, null, filterSnapshot) == AppFilterMode.Pause;
+            if (settings.AutoDetectGameFolders)
+            {
+                RefreshGameFolders();
+                filtersBound &= await WaitUntilAsync(() => !refreshingFolders, 5000) && foldersRefreshed &&
+                    RefreshFoldersButton.IsEnabled && filterSnapshot.DetectedGameFolders is not null &&
+                    originalFilters.GameFolders.SequenceEqual(filterSnapshot.GameFolders);
+            }
+            settings.DisabledApps = originalFilters.DisabledApps;
+            settings.ScanDisabledApps = originalFilters.ScanDisabledApps;
+            settings.DetectedGameFolders = originalFilters.DetectedGameFolders;
+            model.NotifyFiltersChanged();
             Navigation.SelectedItem = AppSettingsItem;
             await Task.Delay(180);
             var language = settings.Language;
@@ -224,6 +245,7 @@ public sealed partial class MainWindow
                 LanguageBound = languageBound,
                 StartupPromptDismissed = promptDismissed,
                 FilteredMenuBlocked = filteredMenuBlocked,
+                FiltersBound = filtersBound,
                 ShowWindowBinding = showKeyBound,
                 BindingConflict = conflictShown && conflictPreserved,
                 NativeInputSize = Marshal.SizeOf<Native.Input>(),
@@ -256,7 +278,7 @@ public sealed partial class MainWindow
             };
             File.WriteAllText(path, JsonSerializer.Serialize(report, IndentedJson));
             if (!ringRendered || !savedInOrder || !anglesBound || !appSettingsBound || !languageBound || !promptDismissed || !report.BindingConflict || !report.RawInputRegistered || !report.CursorAvailable || !sliderBound || !switchBound || !inertiaBound || !controllerBound ||
-                !traySnapBound || !windowRestored || !filteredMenuBlocked || !showKeyBound || (!scannerEvents.Passed && scannerEvents.SkippedReason is null) || !scannerLifecycle.Passed || !report.SettingsRestored || ownTargets.Length < 3 || settingsTargets.Length < 3 || report.NativeInputSize != 40)
+                !traySnapBound || !windowRestored || !filteredMenuBlocked || !filtersBound || !showKeyBound || (!scannerEvents.Passed && scannerEvents.SkippedReason is null) || !scannerLifecycle.Passed || !report.SettingsRestored || ownTargets.Length < 3 || settingsTargets.Length < 3 || report.NativeInputSize != 40)
                 Environment.ExitCode = 1;
         }
         catch (Exception ex) { File.WriteAllText(path, ex.ToString()); Environment.ExitCode = 1; }

@@ -30,9 +30,7 @@ public sealed partial class TargetScanner
         foreach (var state in states.Values)
             if (state.Published is { } root) roots[index++] = root;
         var now = Environment.TickCount64;
-        var status = appSkipped
-            ? L.Get("ScanAppWhitelisted")
-            : L.Format("ScanControlsCount", shellOnly ? L.Get("ScanShellLabel") : "App", count) +
+        var status = L.Format("ScanControlsCount", shellOnly ? L.Get("ScanShellLabel") : "App", count) +
               (pending > 0 ? L.Format("ScanPendingRegions", pending) : L.Get("ScanReady")) +
               (skipped > 0 ? L.Format("ScanSkippedNodes", skipped) : "");
         Volatile.Write(ref ownSnapshot, new(roots, now, foreground, status)); PublishCombined();
@@ -42,6 +40,7 @@ public sealed partial class TargetScanner
     {
         lock (snapshotLock)
         {
+            if (Cancelled) return;
             var app = Volatile.Read(ref ownSnapshot); var shell = shellScanner?.Snapshot;
             Volatile.Write(ref snapshot, shell is null ? app : new(app.Roots.Concat(shell.Roots).ToArray(), Environment.TickCount64, app.Foreground, app.Status + " | " + shell.Status));
         }

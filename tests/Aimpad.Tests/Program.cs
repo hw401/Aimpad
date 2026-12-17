@@ -799,7 +799,7 @@ var tests = new (string Name, Action Run)[]
         var settings = new Settings { DisabledApps = ["game.exe"] };
         var start = State(buttons: GamepadButtons.Start);
         bool Open(ControllerState state, string app = "other") => shortcut.ShouldOpen(state, settings.Bindings[BindingAction.ShowWindow],
-            AppFilterPolicy.IsSnapDisabled(app, null, settings));
+            AppFilterPolicy.Evaluate(app, null, settings) == AppFilterMode.Pause);
         True(!Open(start)); True(!Open(default));
         True(!Open(start, "GAME")); True(!Open(start)); Equal(0, checks);
         fullscreen = AppFilterPolicy.CoversMonitor(new(-1920, -60, 1920, 1080), new(-1920, -60, 1920, 1080));
@@ -814,12 +814,15 @@ var tests = new (string Name, Action Run)[]
         True(!Open(default)); True(!Open(start));
         model.ResetBindings(); Equal(GamepadButton.Start, settings.Bindings[BindingAction.ShowWindow][0]);
     }),
-    ("切入白名单立即停止旧窗口的吸附滑行", () =>
+    ("白名单暂停立即取消滑行，回中前不会继续旧窗口的吸附", () =>
     {
         var (d, e) = Engine();
         e.Tick(State(lx: 1), [T("first", 80, 0)], 10, 0.008);
         True(e.SnapVisual.Active); var x = d.Cursor.X;
-        e.Tick(default, [], 30, 0.008, snapAllowed: false);
+        e.Reset(paused: true);
+        e.Tick(default, [], 30, 0.008);
+        e.Reset(paused: false);
+        e.Tick(State(lx: 1), [T("first", 80, 0)], 50, 0.008);
         True(!e.SnapVisual.Active); Near(x, d.Cursor.X);
     }),
     ("自定义键位绑定与恢复默认生效", () =>
@@ -948,31 +951,168 @@ var tests = new (string Name, Action Run)[]
         e.Reset();
         True(!e.IsDragging); Equal(2, d.ButtonEvents.Count); Equal((false, false), d.ButtonEvents[1]);
     }),
-    ("Steam 客户端默认过滤，用户开关和手动添加的应用独立持久化", () =>
+    ("内置规则不写入用户列表，关闭旧开关也不扫描 Steam，手动完全关闭优先", () =>
     {
-        var settings = Settings.FromJson("""{"SchemaVersion":1,"DisabledApps":["Example"]}""");
-        True(settings.FilterSteam);
+        var settings = Settings.FromJson("""{"SchemaVersion":2,"FilterSteam":false,"DisabledApps":["Example"]}""");
+        True(settings.ScanDisabledApps.Count == 0 && settings.DisabledApps.Count == 1);
         foreach (var process in new[] { "steam", "steamwebhelper" })
         {
             var file = process.ToUpperInvariant() + ".EXE";
-            True(AppFilterPolicy.IsSnapDisabled(file, null, settings));
-            True(AppFilterPolicy.IsSnapDisabled(null, Path.Combine(AppContext.BaseDirectory, file), settings));
+            Equal(AppFilterMode.SkipAppScan, AppFilterPolicy.Evaluate(file, null, settings));
+            Equal(AppFilterMode.SkipAppScan, AppFilterPolicy.Evaluate(null, Path.Combine(AppContext.BaseDirectory, file), settings));
         }
-        True(!AppFilterPolicy.IsSnapDisabled("SteamVR", null, settings));
-        settings.FilterSteam = false;
+        Equal(AppFilterMode.Normal, AppFilterPolicy.Evaluate("SteamVR", null, settings));
+        settings.GameFolders.Add(@"D:\Steam");
+        Equal(AppFilterMode.SkipAppScan, AppFilterPolicy.Evaluate("steam", @"D:\Steam\steam.exe", settings));
+        Equal(AppFilterMode.Pause, AppFilterPolicy.Evaluate("Game", @"D:\Steam\steamapps\common\Game\Game.exe", settings));
         var saved = Settings.FromJson(JsonSerializer.Serialize(settings));
-        True(!AppFilterPolicy.IsSnapDisabled("steamwebhelper", null, saved));
-        True(AppFilterPolicy.IsSnapDisabled("Example", null, saved));
+        Equal(AppFilterMode.SkipAppScan, AppFilterPolicy.Evaluate("steamwebhelper", null, saved));
+        True(!JsonSerializer.Serialize(settings).Contains("FilterSteam"));
+        Equal(AppFilterMode.Pause, AppFilterPolicy.Evaluate("Example", null, saved));
         saved.DisabledApps.Add("steam.exe");
-        True(AppFilterPolicy.IsSnapDisabled("steam", null, saved));
+        Equal(AppFilterMode.Pause, AppFilterPolicy.Evaluate("steam", null, saved));
+    }),
+    ("两级过滤支持进程、完整路径、跨组移动及移除，应用规则优先于目录", () =>
+    {
+        var settings = new Settings { GameFolders = [@"D:\Games"] };
+        var model = new SettingsViewModel(settings);
+        int changes = 0;
+        model.SettingChanged += property => { if (property == "AppFilters") changes++; };
+        model.SetAppFilter("   ", AppFilterMode.Pause);
+        model.SetAppFilter(" Client.EXE ", AppFilterMode.SkipAppScan);
+        Equal(AppFilterMode.SkipAppScan, AppFilterPolicy.Evaluate("client", @"D:\Games\Client.exe", settings));
+        model.SetAppFilter("CLIENT", AppFilterMode.Pause);
+        True(settings.ScanDisabledApps.Count == 0);
+        Equal(AppFilterMode.Pause, AppFilterPolicy.Evaluate("Client.exe", null, settings));
+        model.SetAppFilter("client.exe", AppFilterMode.Normal);
+        Equal(AppFilterMode.Normal, AppFilterPolicy.Evaluate("client", null, settings));
+        model.SetAppFilter("\"D:/Games/Editor.exe\"", AppFilterMode.Pause);
+        model.SetAppFilter(@"d:\games\editor.exe", AppFilterMode.SkipAppScan);
+        model.SetAppFilter(@"D:\Games\EDITOR.EXE", AppFilterMode.SkipAppScan);
+        Equal(6, changes);
+        var saved = Settings.FromJson(JsonSerializer.Serialize(settings));
+        True(saved.DisabledApps.Count == 0 && saved.ScanDisabledApps.Count == 1);
+        Equal(AppFilterMode.SkipAppScan, AppFilterPolicy.Evaluate("Editor", @"D:\Games\Editor.exe", saved));
+        Equal(AppFilterMode.Normal, AppFilterPolicy.Evaluate("Editor", @"C:\Tools\Editor.exe", saved));
+        Equal(AppFilterMode.Pause, AppFilterPolicy.Evaluate("Game", @"D:\Games\Game.exe", saved));
+        saved.DisabledApps.Add("Editor");
+        Equal(AppFilterMode.Pause, AppFilterPolicy.Evaluate("Editor", @"D:\Games\Editor.exe", saved));
+    }),
+    ("游戏目录只在首次识别或手动刷新时更新，空结果也保留，手动目录保持独立", () =>
+    {
+        var settings = Settings.FromJson("""{"SchemaVersion":2,"GameFolders":["D:/Manual"]}""");
+        True(settings.DetectedGameFolders is null);
+        settings.DetectedGameFolders = [];
+        var saved = Settings.FromJson(JsonSerializer.Serialize(settings));
+        True(saved.DetectedGameFolders is { Count: 0 });
+        saved.DetectedGameFolders = [@"E:\Games"];
+        var previous = saved.Copy();
+        saved.DetectedGameFolders = [@"F:\NewGames"];
+        saved = Settings.FromJson(JsonSerializer.Serialize(saved));
+        Equal(AppFilterMode.Pause, AppFilterPolicy.Evaluate("a", @"E:\Games\a.exe", previous));
+        Equal(AppFilterMode.Normal, AppFilterPolicy.Evaluate("a", @"E:\Games\a.exe", saved));
+        Equal(AppFilterMode.Pause, AppFilterPolicy.Evaluate("b", @"F:\NewGames\b.exe", saved));
+        saved.AutoDetectGameFolders = false;
+        Equal(AppFilterMode.Normal, AppFilterPolicy.Evaluate("b", @"F:\NewGames\b.exe", saved));
+        Equal(AppFilterMode.Pause, AppFilterPolicy.Evaluate("c", @"D:\Manual\c.exe", saved));
+    }),
+    ("Steam 可移动、点击、滚动和打开控制台，副屏游戏全屏时才暂停", () =>
+    {
+        var settings = new Settings();
+        var game = false;
+        var monitor = new AppFilterMonitor(_ => (AppFilterPolicy.Evaluate("steamwebhelper", null, settings), "steamwebhelper"),
+            () => game ? "game" : null);
+        monitor.Poll(1, 0);
+        True(!monitor.Paused);
+        var (desktop, engine) = Engine(settings);
+        var shortcut = new WindowShortcut(() => game);
+        var start = settings.Bindings[BindingAction.ShowWindow];
+        shortcut.ShouldOpen(default, start, monitor.Paused);
+        True(shortcut.ShouldOpen(State(buttons: GamepadButtons.Start), start, monitor.Paused));
+        engine.Tick(State(lx: 1, ry: 1), [], 10, 0.016);
+        engine.Tick(State(rt: 1), [], 20, 0.016);
+        engine.Tick(default, [], 30, 0.016);
+        True(desktop.Cursor.X > 0 && desktop.Vertical < 0 && !desktop.Clicks.Single());
+        game = true;
+        monitor.Poll(1, 120);
+        Equal("game", monitor.BlockingApp);
+        game = false;
+        monitor.Poll(1, 240);
+        True(!monitor.Paused);
+    }),
+    ("自定义 Steam 库无需重启即可匹配，遵守游戏目录开关和路径边界", () =>
+    {
+        var settings = new Settings { DetectedGameFolders = [] };
+        const string game = "Z:/Custom/SteamApps/Common/MyGame/bin/MyGame.exe";
+        Equal(AppFilterMode.Pause, AppFilterPolicy.Evaluate("MyGame", game, settings));
+        Equal(AppFilterMode.Normal, AppFilterPolicy.Evaluate("MyGame", @"Z:\SteamApps\CommonTools\MyGame.exe", settings));
+        Equal(AppFilterMode.Normal, AppFilterPolicy.Evaluate("MyGame", @"Z:\OtherSteamApps\Common\MyGame.exe", settings));
+        settings.AutoDetectGameFolders = false;
+        Equal(AppFilterMode.Normal, AppFilterPolicy.Evaluate("MyGame", game, settings));
     }),
     ("任务管理器名称精确匹配但不默认禁用吸附", () =>
     {
-        True(!AppFilterPolicy.IsSnapDisabled("Taskmgr", null, new Settings()));
+        Equal(AppFilterMode.Normal, AppFilterPolicy.Evaluate("Taskmgr", null, new Settings()));
         True(AppFilterPolicy.IsTaskManager("TASKMGR.exe"));
         True(!AppFilterPolicy.IsTaskManager("taskmgrhelper.exe"));
     }),
-    ("前台切换取消滑行，从过滤窗口返回时可继续十字键导航", () =>
+    ("白名单前台与副屏全屏任一命中就暂停，设置变更立即重新判断", () =>
+    {
+        var settings = new Settings { DisabledApps = ["launcher"] };
+        string? fullscreen = null;
+        var checks = 0;
+        var filter = new AppFilterMonitor(hwnd =>
+        {
+            var name = hwnd == 1 ? "launcher" : "editor";
+            return (AppFilterPolicy.Evaluate(name, null, settings), name);
+        }, () => { checks++; return fullscreen; });
+        filter.Poll(2, 0);
+        True(!filter.Paused);
+        fullscreen = "game";
+        filter.Poll(2, 8);
+        Equal(1, checks);
+        filter.Poll(2, 120);
+        Equal("game", filter.BlockingApp);
+        Equal("editor", filter.ForegroundName);
+        filter.Poll(1, 121);
+        Equal("launcher", filter.BlockingApp);
+        filter.Poll(2, 122);
+        Equal("game", filter.BlockingApp);
+        fullscreen = null;
+        filter.Poll(2, 250);
+        True(!filter.Paused);
+        filter.Poll(1, 251);
+        True(filter.Paused);
+        settings.DisabledApps.Clear();
+        filter.Invalidate();
+        filter.Poll(1, 252);
+        True(!filter.Paused);
+    }),
+    ("暂停释放拖拽，禁止鼠标、滚动、快捷键与目标查询，恢复后等待回中", () =>
+    {
+        var settings = new Settings();
+        var (desktop, engine) = Engine(settings);
+        engine.Tick(State(lx: 1, rt: 1), [], 10, 0.016);
+        True(engine.IsDragging);
+        var position = desktop.Cursor;
+        engine.Reset(paused: true);
+        True(!engine.IsDragging && !engine.SnapVisual.Active);
+        var input = State(lx: 1, ry: 1, rt: 1, lb: true, buttons: GamepadButtons.East | GamepadButtons.North);
+        IReadOnlyList<Target> Unexpected(Vec origin, double radius) => throw new Exception("Unexpected query");
+        engine.Tick(default, Unexpected, 20, 0.016);
+        engine.Tick(input, Unexpected, 30, 0.016);
+        engine.Tick(new ControllerState { DPad = new(1, 0) }, Unexpected, 40, 0.016);
+        engine.Tick(default, Unexpected, 50, 0.016);
+        engine.Reset(paused: false);
+        engine.Tick(input, Unexpected, 60, 0.016);
+        engine.Tick(default, Unexpected, 70, 0.016);
+        True(desktop.ButtonEvents.SequenceEqual([(false, true), (false, false)]));
+        True(desktop.Cursor == position && desktop.Clicks.Count == 0 && desktop.TaskViews == 0);
+        True(desktop.Vertical == 0 && desktop.Horizontal == 0 && settings.SnapEnabled);
+        engine.Tick(State(lx: 1, buttons: GamepadButtons.East), [], 80, 0.016);
+        True(desktop.Cursor.X > position.X && desktop.Clicks.Single());
+    }),
+    ("前台切换取消滑行，从过滤窗口返回时十字键须先回中", () =>
     {
         var (desktop, engine) = Engine();
         var right = new ControllerState { DPad = new(1, 0) };
@@ -981,13 +1121,17 @@ var tests = new (string Name, Action Run)[]
         True(engine.SnapVisual.Active);
         engine.ForegroundChanged();
         var stopped = desktop.Cursor;
-        engine.Tick(right, targets, 16, 0.008, snapAllowed: false);
+        engine.Reset(paused: true);
+        engine.Tick(right, targets, 16, 0.008);
         True(!engine.SnapVisual.Active && desktop.Cursor == stopped);
-        engine.ForegroundChanged();
+        engine.Reset(paused: false);
         engine.Tick(right, targets, 24, 0.008);
+        True(!engine.SnapVisual.Active && desktop.Cursor == stopped);
+        engine.Tick(default, targets, 32, 0.008);
+        engine.Tick(right, targets, 40, 0.008);
         True(engine.SnapVisual.Active && desktop.Cursor.X > stopped.X);
     }),
-    ("应用白名单与游戏目录正确识别并禁用吸附但保留自由移动", () =>
+    ("按进程、可执行文件、手动与自动识别的游戏目录匹配白名单", () =>
     {
         var settings = new Settings
         {
@@ -995,19 +1139,15 @@ var tests = new (string Name, Action Run)[]
             GameFolders = [@"E:\MyGames"],
             AutoDetectGameFolders = true
         };
-        string[] detected = [@"D:\SteamLibrary\steamapps\common"];
-        True(AppFilterPolicy.IsSnapDisabled("Notepad", @"C:\Windows\System32\notepad.exe", settings, detected));
-        True(AppFilterPolicy.IsSnapDisabled("CustomApp", @"d:\tools\customapp.exe", settings, detected));
-        True(AppFilterPolicy.IsSnapDisabled("Game", @"E:\MyGames\ActionRPG\bin\Game.exe", settings, detected));
-        True(AppFilterPolicy.IsSnapDisabled("Game", @"D:\SteamLibrary\steamapps\common\Hades\Hades.exe", settings, detected));
+        settings.DetectedGameFolders = [@"D:\SteamLibrary\steamapps\common"];
+        Equal(AppFilterMode.Pause, AppFilterPolicy.Evaluate("Notepad", @"C:\Windows\System32\notepad.exe", settings));
+        Equal(AppFilterMode.Pause, AppFilterPolicy.Evaluate("CustomApp", @"d:\tools\customapp.exe", settings));
+        Equal(AppFilterMode.Pause, AppFilterPolicy.Evaluate("Game", @"E:\MyGames\ActionRPG\bin\Game.exe", settings));
+        Equal(AppFilterMode.Pause, AppFilterPolicy.Evaluate("Game", @"D:\SteamLibrary\steamapps\common\Hades\Hades.exe", settings));
         // Prefix boundary check: E:\MyGamesTools must NOT match E:\MyGames!
-        True(!AppFilterPolicy.IsSnapDisabled("Tool", @"E:\MyGamesTools\Tool.exe", settings, detected));
+        Equal(AppFilterMode.Normal, AppFilterPolicy.Evaluate("Tool", @"E:\MyGamesTools\Tool.exe", settings));
         settings.AutoDetectGameFolders = false;
-        True(!AppFilterPolicy.IsSnapDisabled("Game", @"D:\SteamLibrary\steamapps\common\Hades\Hades.exe", settings, detected));
-        // InputEngine with snapAllowed=false disables snapping but still free-moves and clicks.
-        var (d, e) = Engine(new Settings { SnapRadius = 100 });
-        e.Tick(State(lx: 1), [T("btn", 60, 0)], 10, 0.016, snapAllowed: false);
-        True(d.Cursor.X > 0 && d.Cursor.X < 30); Equal("自由移动", e.LastAction);
+        Equal(AppFilterMode.Normal, AppFilterPolicy.Evaluate("Game", @"D:\SteamLibrary\steamapps\common\Hades\Hades.exe", settings));
     }),
     ("仅在可吸附时查询，滑行停留跳过，反向与重新拨动立即查询", () =>
     {
@@ -1049,11 +1189,12 @@ var tests = new (string Name, Action Run)[]
     }),
     ("运行时设置与编辑列表及键位互相隔离", () =>
     {
-        var source = new Settings { DisabledApps = ["A"], GameFolders = ["B"] };
+        var source = new Settings { DisabledApps = ["A"], GameFolders = ["B"], ScanDisabledApps = ["C"], DetectedGameFolders = ["D"] };
         var copy = source.Copy();
-        source.DisabledApps.Clear(); source.GameFolders.Clear();
+        source.DisabledApps.Clear(); source.GameFolders.Clear(); source.ScanDisabledApps.Clear(); source.DetectedGameFolders.Clear();
         source.Bindings.TryAssign(BindingAction.RightClick, 0, GamepadButton.None);
         Equal("A", copy.DisabledApps.Single()); Equal("B", copy.GameFolders.Single());
+        Equal("C", copy.ScanDisabledApps.Single()); Equal("D", copy.DetectedGameFolders!.Single());
         Equal(GamepadButton.East, copy.Bindings[BindingAction.RightClick][0]);
         var (desktop, engine) = Engine(source);
         engine.ApplySettings(copy);

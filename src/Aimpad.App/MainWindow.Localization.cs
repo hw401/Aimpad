@@ -13,7 +13,7 @@ public sealed partial class MainWindow
         OverviewItem.Content = L.Get("NavOverview");
         SettingsItem.Content = L.Get("NavSettings");
         BindingsItem.Content = L.Get("NavBindings");
-        WhitelistItem.Content = L.Get("NavWhitelist");
+        AppFiltersItem.Content = L.Get("NavAppFilters");
         AppSettingsItem.Content = L.Get("NavAppSettings");
         UpdatePageTitle((Navigation.SelectedItem as NavigationViewItem)?.Tag as string);
 
@@ -94,20 +94,22 @@ public sealed partial class MainWindow
         PopulateButtonChoices();
         UpdateGuideLabels();
 
-        WhitelistHintText.Text = L.Get("WhitelistHint");
-        WhitelistAppsTitleText.Text = L.Get("WhitelistAppsTitle");
-        SteamClientTitleText.Text = L.Get("SteamClientTitle");
-        SteamClientDescText.Text = L.Get("SteamClientDesc");
-        AutomationProperties.SetName(FilterSteamSwitch, L.Get("SteamClientAutomation"));
-        AppInput.PlaceholderText = L.Get("AppInputPlaceholder");
-        AutomationProperties.SetName(AppInput, L.Get("AppInputAutomation"));
-        AddAppButton.Content = L.Get("AddButton");
-        BrowseAppButton.Content = L.Get("BrowseAppButton");
+        SkipScanTitleText.Text = L.Get("SkipScanTitle");
+        SkipScanHintText.Text = L.Get("SkipScanHint");
+        PauseTitleText.Text = L.Get("PauseTitle");
+        PauseHintText.Text = L.Get("PauseHint");
+        SkipScanInput.PlaceholderText = AppInput.PlaceholderText = L.Get("AppInputPlaceholder");
+        AutomationProperties.SetName(SkipScanInput, SkipScanTitleText.Text + " · " + SkipScanInput.PlaceholderText);
+        AutomationProperties.SetName(AppInput, PauseTitleText.Text + " · " + AppInput.PlaceholderText);
+        AddSkipScanButton.Content = AddAppButton.Content = L.Get("AddButton");
+        BrowseSkipScanButton.Content = BrowseAppButton.Content = L.Get("BrowseAppButton");
         GameFoldersTitleText.Text = L.Get("GameFoldersTitle");
+        GameFoldersHintText.Text = L.Get("GameFoldersHint");
         BrowseFolderButton.Content = L.Get("BrowseFolderButton");
         AutoDetectGamesText.Text = L.Get("AutoDetectGames");
         AutomationProperties.SetName(AutoDetectGamesSwitch, L.Get("AutoDetectGames"));
-        RefreshWhitelistUi();
+        AutomationProperties.SetName(RefreshFoldersButton, L.Get("RefreshFolders"));
+        RefreshFiltersUi();
 
         if (trayOpenItem is not null) trayOpenItem.Text = L.Get("TrayOpenSettings");
         if (trayAdminItem is not null) trayAdminItem.Text = L.Get("TrayRestartAdmin");
@@ -125,7 +127,7 @@ public sealed partial class MainWindow
         {
             "Settings" => L.Get("NavSettings"),
             "Bindings" => L.Get("NavBindings"),
-            "Whitelist" => L.Get("NavWhitelist"),
+            "AppFilters" => L.Get("NavAppFilters"),
             "AppSettings" => L.Get("NavAppSettings"),
             _ => L.Get("NavOverview")
         };

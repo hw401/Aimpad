@@ -22,7 +22,7 @@
                 <NavigationViewItem x:Name="BindingsItem" Tag="Bindings">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE7FC;"/></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="WhitelistItem" Tag="Whitelist" Icon="Filter"/>
+                <NavigationViewItem x:Name="AppFiltersItem" Tag="AppFilters" Icon="Filter"/>
             </NavigationView.MenuItems>
             <NavigationView.FooterMenuItems>
                 <NavigationViewItem x:Name="AppSettingsItem" Tag="AppSettings" Icon="Setting"/>
@@ -269,19 +269,28 @@
                             </Border>
                         </StackPanel>
 
-                        <StackPanel x:Name="WhitelistPanel" Visibility="Collapsed" Spacing="16">
-                            <TextBlock x:Name="WhitelistHintText" Style="{StaticResource SecondaryTextStyle}"/>
+                        <StackPanel x:Name="AppFiltersPanel" Visibility="Collapsed" Spacing="16">
                             <Border Style="{StaticResource CardStyle}">
-                                <StackPanel Spacing="14">
-                                    <TextBlock x:Name="WhitelistAppsTitleText" Style="{StaticResource SubtitleTextBlockStyle}"/>
-                                    <Grid ColumnSpacing="24">
-                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                        <StackPanel Spacing="4">
-                                            <TextBlock x:Name="SteamClientTitleText" Style="{StaticResource BodyStrongTextBlockStyle}"/>
-                                            <TextBlock x:Name="SteamClientDescText" Style="{StaticResource SecondaryTextStyle}"/>
-                                        </StackPanel>
-                                        <ToggleSwitch x:Name="FilterSteamSwitch" Grid.Column="1" Style="{StaticResource RowSwitchStyle}"/>
+                                <StackPanel Spacing="12">
+                                    <StackPanel Spacing="4">
+                                        <TextBlock x:Name="SkipScanTitleText" Style="{StaticResource SubtitleTextBlockStyle}"/>
+                                        <TextBlock x:Name="SkipScanHintText" Style="{StaticResource SecondaryTextStyle}"/>
+                                    </StackPanel>
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <TextBox x:Name="SkipScanInput"/>
+                                        <Button x:Name="AddSkipScanButton" Grid.Column="1" MinWidth="72" VerticalAlignment="Center" Click="AddAppClick"/>
+                                        <Button x:Name="BrowseSkipScanButton" Grid.Column="2" MinWidth="104" VerticalAlignment="Center" Click="BrowseAppClick"/>
                                     </Grid>
+                                    <StackPanel x:Name="ScanDisabledAppsList" Spacing="8"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource CardStyle}">
+                                <StackPanel Spacing="12">
+                                    <StackPanel Spacing="4">
+                                        <TextBlock x:Name="PauseTitleText" Style="{StaticResource SubtitleTextBlockStyle}"/>
+                                        <TextBlock x:Name="PauseHintText" Style="{StaticResource SecondaryTextStyle}"/>
+                                    </StackPanel>
                                     <Grid ColumnSpacing="8">
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                         <TextBox x:Name="AppInput"/>
@@ -292,14 +301,21 @@
                                 </StackPanel>
                             </Border>
                             <Border Style="{StaticResource CardStyle}">
-                                <StackPanel Spacing="14">
-                                    <Grid ColumnSpacing="12">
-                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                        <TextBlock x:Name="GameFoldersTitleText" Style="{StaticResource SubtitleTextBlockStyle}" VerticalAlignment="Center"/>
-                                        <Button x:Name="BrowseFolderButton" Grid.Column="1" MinWidth="104" Click="BrowseFolderClick"/>
+                                <StackPanel Spacing="12">
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="GameFoldersTitleText" Style="{StaticResource SubtitleTextBlockStyle}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                        <Button x:Name="RefreshFoldersButton" Grid.Column="1" Click="RefreshFoldersClick">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <FontIcon Glyph="&#xE72C;" FontSize="14"/>
+                                                <TextBlock x:Name="RefreshFoldersText"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="BrowseFolderButton" Grid.Column="2" MinWidth="104" Click="BrowseFolderClick"/>
                                     </Grid>
+                                    <TextBlock x:Name="GameFoldersHintText" Style="{StaticResource SecondaryTextStyle}"/>
                                     <Grid>
-                                        <TextBlock x:Name="AutoDetectGamesText" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="AutoDetectGamesText" Margin="0,0,60,0" TextWrapping="Wrap" VerticalAlignment="Center"/>
                                         <ToggleSwitch x:Name="AutoDetectGamesSwitch" Style="{StaticResource RowSwitchStyle}" IsOn="{Binding AutoDetectGameFolders, Mode=TwoWay}"/>
                                     </Grid>
                                     <StackPanel x:Name="GameFoldersList" Spacing="8"/>

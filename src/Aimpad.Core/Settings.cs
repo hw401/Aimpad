@@ -4,7 +4,7 @@ namespace Aimpad.Core;
 
 public sealed class Settings
 {
-    public int SchemaVersion => 2;
+    public int SchemaVersion => 3;
     public double DeadZone { get; set; } = 0.22;
     public double SnapRadius { get; set; } = 80;
     public const double DefaultConeDegrees = 25;
@@ -24,9 +24,11 @@ public sealed class Settings
     public string Language { get; set; } = L.Auto;
     public ButtonBindings Bindings { get; set; } = new();
     public List<string> DisabledApps { get; set; } = new();
+    public List<string> ScanDisabledApps { get; set; } = new();
     public List<string> GameFolders { get; set; } = new();
     public bool AutoDetectGameFolders { get; set; } = true;
-    public bool FilterSteam { get; set; } = true;
+    // Null means discovery has never run. An empty result is a valid cache.
+    public List<string>? DetectedGameFolders { get; set; }
     public bool MinimizeOnClose { get; set; } = true;
     public bool StartupPrompted { get; set; }
     public bool TutorialCompleted { get; set; }
@@ -36,7 +38,9 @@ public sealed class Settings
         var copy = (Settings)MemberwiseClone();
         copy.Bindings = Bindings.Copy();
         copy.DisabledApps = [.. DisabledApps];
+        copy.ScanDisabledApps = [.. ScanDisabledApps];
         copy.GameFolders = [.. GameFolders];
+        copy.DetectedGameFolders = DetectedGameFolders is null ? null : [.. DetectedGameFolders];
         return copy;
     }
 
@@ -80,7 +84,9 @@ public sealed class Settings
         if (!L.IsValidPreference(Language)) Language = L.Auto;
         Bindings ??= new();
         DisabledApps = NormalizeList(DisabledApps);
+        ScanDisabledApps = NormalizeList(ScanDisabledApps);
         GameFolders = NormalizeList(GameFolders);
+        if (DetectedGameFolders is not null) DetectedGameFolders = NormalizeList(DetectedGameFolders);
     }
 
     private static List<string> NormalizeList(List<string>? items)

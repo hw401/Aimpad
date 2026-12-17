@@ -39,6 +39,7 @@ public sealed class UiaHostClient(bool shellOnly, Action<UiaMessage> changed, bo
 
     public UiaMessage Send(UiaRequest request, Func<bool> cancelled, int timeoutMs = NodeRetryPolicy.TimeoutMs)
     {
+        if (cancelled()) throw new OperationCanceledException();
         if (process is null || process.HasExited)
         {
             Stop();

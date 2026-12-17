@@ -51,14 +51,20 @@ public sealed partial class InputEngine
     private Box capturedBounds;
     private bool escapingCapture;
     public bool IsDragging => leftClick.IsDragging;
+    public bool Paused { get; private set; }
     public string LastAction { get; private set; } = L.Get("ActionWaitNeutral");
     public SnapVisualState SnapVisual { get; private set; }
     public event Action? SnapToggled;
 
     public void ApplySettings(Settings snapshot) => settings = snapshot;
 
-    public void Reset()
+    public void Reset() => Reset(Paused);
+
+    // Release an active drag once. On resume, wait for neutral before
+    // accepting any buttons or stick motion left over from the game.
+    public void Reset(bool paused)
     {
+        Paused = paused;
         if (IsDragging) desktop.MouseButton(false, false);
         leftClick.Reset();
         rightClickHeld = taskViewHeld = toggleSnapHeld = false;
@@ -67,7 +73,7 @@ public sealed partial class InputEngine
         StopMomentum();
         capturedId = null; capturedBounds = default; escapingCapture = false;
         CancelSnap();
-        LastAction = L.Get("ActionWaitNeutral");
+        LastAction = L.Get(Paused ? "ActionPaused" : "ActionWaitNeutral");
     }
 
     public void StopMomentum()
@@ -95,6 +101,7 @@ public sealed partial class InputEngine
     private void TickCore(ControllerState state, IReadOnlyList<Target> targets, Func<Vec, double, IReadOnlyList<Target>>? queryTargets,
         double nowMs, double deltaSeconds, double dpiScale, bool snapAllowed)
     {
+        if (Paused) return;
         if (!armed)
         {
             // Reconnecting must never replay a trigger or button already being held.

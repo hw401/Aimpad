@@ -108,7 +108,18 @@ public sealed class SettingsViewModel(Settings settings) : INotifyPropertyChange
         PropertyChanged?.Invoke(this, new(nameof(SnapEnabled)));
         SettingChanged?.Invoke(nameof(SnapEnabled));
     }
-    public void NotifyWhitelistChanged() => SettingChanged?.Invoke("Whitelist");
+    public void SetAppFilter(string value, AppFilterMode mode)
+    {
+        var entry = value.Trim().Trim('"').Trim();
+        if (string.IsNullOrWhiteSpace(AppFilterPolicy.NormalizeProcessName(entry))) return;
+        settings.DisabledApps.RemoveAll(item => AppFilterPolicy.SameEntry(item, entry));
+        settings.ScanDisabledApps.RemoveAll(item => AppFilterPolicy.SameEntry(item, entry));
+        if (mode == AppFilterMode.Pause) settings.DisabledApps.Add(entry);
+        if (mode == AppFilterMode.SkipAppScan) settings.ScanDisabledApps.Add(entry);
+        NotifyFiltersChanged();
+    }
+
+    public void NotifyFiltersChanged() => SettingChanged?.Invoke("AppFilters");
 
     public void NotifyLanguageChanged()
     {

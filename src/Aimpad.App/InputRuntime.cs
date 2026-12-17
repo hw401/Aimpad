@@ -8,8 +8,11 @@ using Aimpad.Scanning;
 namespace Aimpad.App;
 
 internal readonly record struct InputFrame(bool Connected, string Name, string Action, string? Error,
-    nint Foreground, string? Process, bool Filtered, bool Practicing, int ResetVersion,
-    ControllerState State, SnapVisualState Visual, double Scale);
+    nint Foreground, string? Process, string? BlockingApp, bool Practicing, int ResetVersion,
+    ControllerState State, SnapVisualState Visual, double Scale)
+{
+    internal bool Filtered => BlockingApp is not null;
+}
 
 // The UI only publishes settings and consumes frames. Raw input remains on the
 // HWND thread. All engine transitions and desktop output have one owner.
@@ -19,7 +22,7 @@ internal sealed class InputRuntime : IDisposable
     private readonly Controllers? controllers;
     private readonly nint window;
     private readonly bool observeOnly;
-    private readonly Func<nint, (bool Filtered, string? Name)> filter;
+    private readonly AppFilterMonitor filter;
     private readonly Action present, show;
     private readonly DesktopInput desktop = new();
     private readonly InputEngine engine;
@@ -33,8 +36,7 @@ internal sealed class InputRuntime : IDisposable
     private readonly object frameGate = new();
     private Settings settings;
     private string controllerId = "";
-    private bool lesson, practicing, filtered, desktopHasFocus, reset;
-    private string? processName;
+    private bool lesson, practicing, desktopHasFocus, reset;
     private nint foreground = -1;
     private volatile bool stopping;
     private int resetVersion;
@@ -42,20 +44,20 @@ internal sealed class InputRuntime : IDisposable
     private int queued;
 
     internal InputRuntime(TargetScanner scanner, Controllers? controllers, Settings initial, nint window,
-        bool observeOnly, Func<nint, (bool, string?)> filter, Func<bool> fullscreen,
+        bool observeOnly, Func<nint, (AppFilterMode, string?)> filter, Func<string?> fullscreen,
         Action toggle, Action show, Action present)
     {
         this.scanner = scanner;
         this.controllers = controllers;
         this.window = window;
         this.observeOnly = observeOnly;
-        this.filter = filter;
+        this.filter = new(filter, fullscreen);
         this.present = present;
         this.show = show;
         settings = initial.Copy();
         engine = new(desktop, settings, NativeWindows.RootAt);
         engine.SnapToggled += toggle;
-        shortcut = new(fullscreen);
+        shortcut = new(() => fullscreen() is not null);
         queryTargets = QueryTargets;
         desktop.Changed = () => scanner.RequestRefresh(ScanRefreshReason.Input);
         thread = new Thread(Run) { IsBackground = true, Name = "Gamepad input" };
@@ -70,7 +72,7 @@ internal sealed class InputRuntime : IDisposable
             settings = copy;
             engine.ApplySettings(copy);
             reset |= resetControls;
-            if (refilter) foreground = -1;
+            if (refilter) filter.Invalidate();
         }
         wake.Set();
     }
@@ -110,7 +112,7 @@ internal sealed class InputRuntime : IDisposable
                     latest = frame;
                 }
                 if (render && Interlocked.Exchange(ref queued, 1) == 0) present();
-                timer.Wait(frame.Connected || frame.Practicing, clock.Elapsed.TotalMilliseconds - now);
+                timer.Wait(!frame.Filtered && (frame.Connected || frame.Practicing), clock.Elapsed.TotalMilliseconds - now);
             }
         }
         finally { engine.Reset(); }
@@ -123,10 +125,12 @@ internal sealed class InputRuntime : IDisposable
         var name = L.Get("ControllerNotInit");
         var connected = controllers is not null && controllers.Poll(settings.PreferredController, out state, out id, out name);
         var current = NativeWindows.GetForegroundWindow();
-        var inLesson = lesson && current == window;
-        if (reset || controllerId != id || practicing != inLesson)
+        filter.Poll(current, (long)now);
+        scanner.SetPaused(filter.Paused);
+        var inLesson = lesson && current == window && !filter.Paused;
+        if (reset || controllerId != id || practicing != inLesson || engine.Paused != filter.Paused)
         {
-            engine.Reset();
+            engine.Reset(filter.Paused);
             shortcut.Reset();
             resetVersion++;
             controllerId = id;
@@ -138,22 +142,21 @@ internal sealed class InputRuntime : IDisposable
             engine.ForegroundChanged();
             foreground = current;
             desktopHasFocus = ScanRoots.DesktopHasFocus(current);
-            (filtered, processName) = filter(current);
             scanner.NotifyForegroundWindow(current);
         }
         var scale = 1.0;
-        if (connected && !observeOnly && !practicing)
+        if (connected && !observeOnly && !practicing && !filter.Paused)
         {
-            if (shortcut.ShouldOpen(state, settings.Bindings[BindingAction.ShowWindow], filtered)) show();
-            var searching = settings.SnapEnabled && !filtered && !engine.IsDragging &&
+            if (shortcut.ShouldOpen(state, settings.Bindings[BindingAction.ShowWindow], false)) show();
+            var searching = settings.SnapEnabled && !engine.IsDragging &&
                 (state.DPad != default || state.Left.Length > settings.DeadZone);
             if (searching || engine.SnapVisual.Active) scale = Native.DpiScaleAt(desktop.Cursor);
-            engine.Tick(state, queryTargets, now, dt, scale, !filtered);
+            engine.Tick(state, queryTargets, now, dt, scale);
             nearby.Clear();
         }
         if (scrollGate.Poll((long)now, desktop.Scrolled)) scanner.RequestRefresh(ScanRefreshReason.Input);
         desktop.Scrolled = false;
-        return new(connected, name, engine.LastAction, desktop.Error, foreground, processName, filtered,
+        return new(connected, name, engine.LastAction, desktop.Error, foreground, filter.ForegroundName, filter.BlockingApp,
             practicing, resetVersion, state, engine.SnapVisual, scale);
     }
 

@@ -12,13 +12,14 @@ internal static class RetryCheck
         var pids = new HashSet<int>();
         var failures = new System.Collections.Concurrent.ConcurrentQueue<ScanFailureDiagnostic>();
         TargetScanner Create(string behavior, int timeout = 1500, Func<ScanRoot, int, string>? dynamic = null,
-            Func<nint, bool>? skipApp = null, string? focusBehavior = null) => new(test: new(
+            Func<nint, bool>? skipApp = null, string? focusBehavior = null, bool startPaused = false) => new(test: new(
             () => (nint)Interlocked.Read(ref foreground),
             (shell, fg, extra) => shell ? new[] { new ScanRoot(22, 22, ScanScope.Desktop), new ScanRoot(33, 33, ScanScope.Taskbar) } :
                 extra == 0 || extra == fg ? new[] { new ScanRoot(fg, fg, ScanScope.Foreground) } :
                 new[] { new ScanRoot(fg, fg, ScanScope.Foreground), new ScanRoot(extra, extra, ScanScope.Attention) },
             (root, start) => dynamic?.Invoke(root, start) ?? (ScanPolicy.IsShellScope(root.Scope) || root.Scope == ScanScope.Attention ? "success" : behavior),
-            timeout, failures.Enqueue, () => (nint)Interlocked.Read(ref attention), focusBehavior), skipApplication: skipApp);
+            timeout, failures.Enqueue, () => (nint)Interlocked.Read(ref attention), focusBehavior),
+            skipApplication: skipApp, startPaused: startPaused);
         void Track(TargetScanner scanner)
         {
             var d = scanner.Diagnostics;
@@ -43,31 +44,97 @@ internal static class RetryCheck
             catch (Exception ex) { failed++; checks.Add(new { Name = name, Passed = false, Error = ex.Message }); Console.WriteLine("FAIL " + name + ": " + ex.Message); }
         }
         static void Require(bool value, string message) { if (!value) throw new Exception(message); }
-        await Check("白名单跳过前台窗口和焦点查询，保留 Shell，切回后恢复", async () =>
+        static bool Stopped(TargetScanner scanner) => scanner.Snapshot.Roots.Length == 0 &&
+            scanner.Diagnostics is { AppHostProcessId: 0, FocusHostProcessId: 0, ShellHostProcessId: 0,
+                FocusSubscribed: false, SubscribedRoots: 0 };
+        static bool Running(TargetScanner scanner) => scanner.Snapshot.Roots.Count(root => root.Complete) == 3 &&
+            scanner.Diagnostics.FocusSubscribed;
+        await Check("启动即命中白名单，前台与副屏全屏都解除后才恢复全部扫描", async () =>
         {
-            var skip = 1;
-            using var scanner = Create("success", skipApp: hwnd => hwnd == 12 && Volatile.Read(ref skip) != 0);
-            await Until(scanner, () => App(scanner)?.Complete == true && scanner.Diagnostics.TaskbarScanPasses > 0);
+            string? fullscreen = "game";
+            var filter = new AppFilterMonitor(hwnd => hwnd == 12 ? (AppFilterMode.Pause, "game") :
+                (AppFilterMode.Normal, "editor"), () => fullscreen);
+            using var scanner = Create("success", skipApp: hwnd => hwnd == 12, startPaused: true);
+            void Poll(int hwnd, long now)
+            {
+                Interlocked.Exchange(ref foreground, hwnd);
+                filter.Poll(hwnd, now);
+                scanner.SetPaused(filter.Paused);
+                scanner.NotifyForegroundWindow(hwnd);
+            }
+            Poll(11, 0);
+            await Task.Delay(200);
+            Require(Stopped(scanner) && scanner.Diagnostics.FocusQueries == 0, "Started a host before filtering");
+            fullscreen = null;
+            Poll(11, 200);
+            await Until(scanner, () => Running(scanner));
+            Poll(12, 201);
+            await Until(scanner, () => Stopped(scanner));
+            var before = scanner.Diagnostics;
+            fullscreen = "game";
+            Poll(11, 202);
+            scanner.RequestRefresh(ScanRefreshReason.Input | ScanRefreshReason.Focus | ScanRefreshReason.TaskbarLayout);
+            scanner.NotifyChange(11, new(ScanRefreshReason.Structure));
+            await Task.Delay(250);
+            var after = scanner.Diagnostics;
+            Require(Stopped(scanner) && after.FocusQueries == before.FocusQueries && after.AppScanPasses == before.AppScanPasses &&
+                after.DesktopScanPasses == before.DesktopScanPasses && after.TaskbarScanPasses == before.TaskbarScanPasses,
+                "Refresh restarted a paused scan");
+            fullscreen = null;
+            Poll(11, 500);
+            await Until(scanner, () => Running(scanner) && App(scanner)?.Foreground == 11);
+        });
+        await Check("Steam 兼容模式保留任务栏，输入不触发页面扫描，游戏退出后回到 Steam", async () =>
+        {
+            var compatibility = true;
+            bool Skip(nint hwnd) => hwnd == 12 && Volatile.Read(ref compatibility);
+            using var scanner = Create("success", skipApp: Skip);
+            await Until(scanner, () => Running(scanner));
+            var shell = scanner.Diagnostics.ShellHostProcessId;
             Interlocked.Exchange(ref foreground, 12);
             scanner.NotifyForegroundWindow(12);
-            await Until(scanner, () => scanner.Snapshot.Foreground == 12 && App(scanner) is null);
+            bool SteamReady() => scanner.Snapshot is { Foreground: 12, Roots.Length: 2 } &&
+                App(scanner) is null && scanner.Diagnostics is { AppHostProcessId: 0, FocusHostProcessId: 0, ShellHostProcessId: > 0 };
+            await Until(scanner, SteamReady);
             var before = scanner.Diagnostics;
-            scanner.RequestRefresh(ScanRefreshReason.Input | ScanRefreshReason.Focus);
-            await Until(scanner, () => scanner.Diagnostics.RefreshBatches > before.RefreshBatches);
+            for (int i = 0; i < 20; i++) scanner.RequestRefresh(ScanRefreshReason.Input | ScanRefreshReason.Focus);
+            await Task.Delay(250);
             var after = scanner.Diagnostics;
-            Require(after.FocusQueries == before.FocusQueries && after.AppScanPasses == before.AppScanPasses &&
-                after.AppHostProcessId == 0 && after.FocusHostProcessId == 0 &&
-                after.ShellHostProcessId != 0 && before.ShellHostProcessId == after.ShellHostProcessId,
-                "Excluded window was scanned or Shell was interrupted");
-            Volatile.Write(ref skip, 0);
-            scanner.RequestRefresh();
-            await Until(scanner, () => App(scanner) is { Complete: true, Foreground: 12 });
-            Volatile.Write(ref skip, 1);
-            scanner.RequestRefresh();
-            await Until(scanner, () => App(scanner) is null);
+            Require(SteamReady() && after.FocusQueries == before.FocusQueries && after.InputRequests == before.InputRequests &&
+                after.AppScanPasses == before.AppScanPasses && after.ShellHostProcessId == shell, "Steam refreshed UIA");
+            scanner.SetPaused(true);
+            await Until(scanner, () => Stopped(scanner));
+            scanner.SetPaused(false);
+            await Until(scanner, SteamReady);
+            Volatile.Write(ref compatibility, false);
+            scanner.RequestRefresh(ScanRefreshReason.ContextChanged);
+            await Until(scanner, () => Running(scanner));
+            Volatile.Write(ref compatibility, true);
+            scanner.RequestRefresh(ScanRefreshReason.ContextChanged);
+            await Until(scanner, SteamReady);
             Interlocked.Exchange(ref foreground, 11);
             scanner.NotifyForegroundWindow(11);
-            await Until(scanner, () => App(scanner) is { Complete: true, Foreground: 11 });
+            await Until(scanner, () => Running(scanner) && App(scanner)?.Foreground == 11);
+        });
+        await Check("前台不变时暂停立即取消阻塞的 App、焦点和 Shell 请求，快速切换不复用旧缓存", async () =>
+        {
+            var hang = true;
+            using var scanner = Create("success", 5000, (_, _) => Volatile.Read(ref hang) ? "hang" : "success",
+                focusBehavior: "slow-focus");
+            await Until(scanner, () => scanner.Diagnostics is { AppHostProcessId: > 0, FocusHostProcessId: > 0, ShellHostProcessId: > 0 });
+            await Task.Delay(300);
+            scanner.SetPaused(true);
+            await Until(scanner, () => Stopped(scanner), 1500);
+            Require(scanner.Diagnostics.TransportFailures == 0, "Cancellation reported as transport failure");
+            Volatile.Write(ref hang, false);
+            scanner.SetPaused(false);
+            await Until(scanner, () => Running(scanner));
+            var old = App(scanner)!.Targets;
+            scanner.SetPaused(true);
+            Require(scanner.Snapshot.Roots.Length == 0, "Stale targets while paused");
+            scanner.SetPaused(false);
+            await Until(scanner, () => Running(scanner));
+            Require(!ReferenceEquals(old, App(scanner)!.Targets), "Resumed with previous targets");
         });
         await Check("未知类型与空名称使用 Undefined，仍返回可用目标", async () =>
         {

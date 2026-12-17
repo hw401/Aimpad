@@ -6,7 +6,7 @@ using Microsoft.Win32;
 
 namespace Aimpad.App;
 
-// Discovers common local game library folders once on startup (read-only).
+// Read-only discovery on first use or manual refresh.
 internal static class GameFolderDiscovery
 {
     private static readonly string[] RelativeGameFolders =

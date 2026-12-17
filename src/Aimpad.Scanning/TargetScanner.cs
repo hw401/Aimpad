@@ -27,7 +27,13 @@ public sealed partial class TargetScanner : IDisposable
     private readonly TargetScanner? shellScanner;
     private readonly ApplicationWindowMonitor? windowMonitor;
     private readonly Func<nint, bool>? skipApplication;
-    private bool appSkipped;
+    private volatile bool appScanSkipped;
+    // Odd versions are paused. Even a pause shorter than a worker iteration
+    // invalidates all in-flight requests and cached roots.
+    private volatile int pauseVersion;
+    private int workerVersion;
+    private bool Paused => (pauseVersion & 1) != 0;
+    private bool Cancelled => stop || workerVersion != pauseVersion || Paused;
     private readonly AutoResetEvent wake = new(false);
     private readonly ScanRefreshGate refresh = new();
     private readonly ConcurrentDictionary<nint, byte> dirtyTaskbars = new();
@@ -78,12 +84,15 @@ public sealed partial class TargetScanner : IDisposable
     }
 
     public TargetScanner(Action<ScanScope>? beforeScan = null, ScannerTestOptions? test = null,
-        Func<nint, bool>? skipApplication = null) : this(false, beforeScan, test, skipApplication) { }
+        Func<nint, bool>? skipApplication = null, bool startPaused = false)
+        : this(false, beforeScan, test, skipApplication, startPaused) { }
 
-    private TargetScanner(bool shellOnly, Action<ScanScope>? beforeScan, ScannerTestOptions? test, Func<nint, bool>? skipApplication = null)
+    private TargetScanner(bool shellOnly, Action<ScanScope>? beforeScan, ScannerTestOptions? test,
+        Func<nint, bool>? skipApplication, bool startPaused)
     {
         this.shellOnly = shellOnly; this.beforeScan = beforeScan; this.test = test;
         this.skipApplication = skipApplication;
+        pauseVersion = startPaused ? 1 : 0;
         // Shell layout notifications stay in the Shell host. App focus and
         // property subscriptions survive a traversal host restart.
         host = new(true, message =>
@@ -99,7 +108,7 @@ public sealed partial class TargetScanner : IDisposable
                 { Interlocked.Increment(ref focusEvents); RequestRefresh(ScanRefreshReason.Focus); }
                 else RootChanged((nint)message.Handle, message.Change ?? new UiChangeEvent(message.Reason));
             }, test is not null);
-            shellScanner = new(true, beforeScan, test); shellScanner.published = PublishCombined;
+            shellScanner = new(true, beforeScan, test, null, startPaused); shellScanner.published = PublishCombined;
         }
         worker = new Thread(Work) { IsBackground = true, Name = shellOnly ? "Desktop/taskbar coordinator" : "App scan coordinator" };
         refresh.Signal(ScanRefreshReason.Startup); worker.Start();
@@ -109,6 +118,21 @@ public sealed partial class TargetScanner : IDisposable
     }
 
     private nint Foreground() => test?.Foreground() ?? NativeWindows.GetForegroundWindow();
+
+    // The input thread owns the decision. Only the workers stop their own
+    // hosts, so a blocked provider cannot stall input or race a pipe write.
+    public void SetPaused(bool paused)
+    {
+        if (Paused == paused) return;
+        shellScanner?.SetPaused(paused);
+        lock (snapshotLock)
+        {
+            pauseVersion++;
+            Volatile.Write(ref snapshot, new([], Environment.TickCount64, observedForeground,
+                L.Get(paused ? "ScanPaused" : "ScanGenericWaiting")));
+        }
+        Signal(paused ? ScanRefreshReason.None : ScanRefreshReason.Startup);
+    }
 
     private ScanRoot[] Roots(nint foreground, nint attention) => test?.Roots(shellOnly, foreground, attention) ??
         (shellOnly ? ScanRoots.DiscoverShell() : ScanRoots.DiscoverActive(foreground, attention));
@@ -122,13 +146,16 @@ public sealed partial class TargetScanner : IDisposable
     public void RequestRefresh(ScanRefreshReason reason = ScanRefreshReason.Explicit)
     {
         if ((reason & ScanRefreshReason.ContextChanged) != 0) reason |= ScanRefreshReason.Explicit;
-        if (stop || shellOnly && !ScanPolicy.ShouldRefreshShell(reason)) return;
+        if (stop || Paused || shellOnly && !ScanPolicy.ShouldRefreshShell(reason)) return;
         if (!shellOnly && ScanPolicy.ShouldRefreshShell(reason))
         {
             shellScanner!.RequestRefresh(reason);
             reason &= ~(ScanRefreshReason.TaskbarLayout | ScanRefreshReason.TaskbarProbe);
             if (reason == ScanRefreshReason.None) return;
         }
+        // Clicks and scrolls in a scan-free client should not wake its UIA
+        // worker. Foreground and settings changes must still get through.
+        if (appScanSkipped && (reason & (ScanRefreshReason.Foreground | ScanRefreshReason.Explicit)) == 0) return;
         if (shellOnly && (reason & (ScanRefreshReason.WindowLifecycle | ScanRefreshReason.TaskbarLayout)) != 0)
         {
             InvalidateTaskbar(0, reason);
@@ -140,7 +167,7 @@ public sealed partial class TargetScanner : IDisposable
 
     private void InvalidateTaskbar(nint handle, ScanRefreshReason reason = ScanRefreshReason.TaskbarLayout)
     {
-        if (stop) return;
+        if (stop || Paused) return;
         dirtyTaskbars[handle] = 0;
         Interlocked.Increment(ref taskbarChanges);
         Signal(reason | ScanRefreshReason.TaskbarLayout);
@@ -150,7 +177,7 @@ public sealed partial class TargetScanner : IDisposable
     public void CheckNearbyTaskbar(Vec origin, double radius)
     {
         var now = Environment.TickCount64;
-        if (shellScanner is null || stop || now < nextProximityCheck) return;
+        if (shellScanner is null || stop || Paused || now < nextProximityCheck) return;
         nextProximityCheck = now + 150;
         foreach (var root in shellScanner.Snapshot.Roots)
         {
@@ -166,7 +193,7 @@ public sealed partial class TargetScanner : IDisposable
 
     private void RootChanged(nint handle, UiChangeEvent change)
     {
-        if (stop) return;
+        if (stop || Paused) return;
         if (change.Reason == ScanRefreshReason.Structure) Interlocked.Increment(ref structureEvents);
         if (change.Reason == ScanRefreshReason.Property) Interlocked.Increment(ref propertyEvents);
         if (change.Reason == ScanRefreshReason.Invocation) Interlocked.Increment(ref invocationEvents);
@@ -178,7 +205,7 @@ public sealed partial class TargetScanner : IDisposable
     { refresh.Signal(reason); try { wake.Set(); } catch (ObjectDisposedException) { } }
 
     private UiaMessage Send(UiaHostClient client, UiaRequest request, nint foreground, int? timeout = null) =>
-        client.Send(request, () => stop || !shellOnly && Foreground() != foreground, timeout ?? test?.TimeoutMs ?? NodeRetryPolicy.TimeoutMs);
+        client.Send(request, () => Cancelled || !shellOnly && Foreground() != foreground, timeout ?? test?.TimeoutMs ?? NodeRetryPolicy.TimeoutMs);
 
     private void Report(ScanFailureDiagnostic entry)
     {
@@ -210,6 +237,23 @@ public sealed partial class TargetScanner : IDisposable
                 ApplyNode(state, node);
     }
 
+    private void ClearScanState()
+    {
+        CancelFocus();
+        host.Stop();
+        focusHost?.Stop();
+        states.Clear();
+        nodeEvents.Clear();
+        pendingChanges.Take();
+        dirtyTaskbars.Clear();
+        Interlocked.Exchange(ref probeHandle, 0);
+        Volatile.Write(ref subscribedRoots, 0);
+        focusPending = !shellOnly;
+        focusAttempts = 0;
+        focusRetryAt = 0;
+        publishedPending = -1;
+    }
+
     private void Work()
     {
         nint foreground = 0, attention = 0;
@@ -220,6 +264,20 @@ public sealed partial class TargetScanner : IDisposable
             {
                 try
                 {
+                    if (workerVersion != pauseVersion)
+                    {
+                        var version = pauseVersion;
+                        ClearScanState();
+                        appScanSkipped = false;
+                        foreground = attention = 0;
+                        lock (snapshotLock)
+                        {
+                            ownSnapshot = new([], Environment.TickCount64, 0, L.Get("ScanGenericWaiting"));
+                            workerVersion = version;
+                        }
+                    }
+                    if (Paused) { wake.WaitOne(); continue; }
+                    if (Cancelled) continue;
                     DrainNodes();
                     var now = Environment.TickCount64; var current = Foreground();
                     var changed = !shellOnly && current != foreground;
@@ -232,32 +290,33 @@ public sealed partial class TargetScanner : IDisposable
                         Interlocked.Increment(ref refreshBatches); Volatile.Write(ref lastReason, reasons.ToString());
                         if (!shellOnly) { focusPending = true; focusAttempts = 0; focusRetryAt = 0; }
                     }
-                    // Filtering only the cursor would still walk Steam's web UI and
-                    // receive its event stream. Pause both app workers, never Shell.
+                    // The worker can see a new foreground HWND before the input
+                    // thread gets its next poll. Never start UIA on that window.
                     if (skipApplication is not null && (changed || (reasons & ScanRefreshReason.Explicit) != 0))
                     {
                         var skip = foreground != 0 && skipApplication(foreground);
-                        if (skip != appSkipped) publishedPending = -1;
-                        appSkipped = skip;
-                        if (appSkipped)
+                        if (skip && !appScanSkipped)
                         {
-                            if (!changed) host.Stop();
-                            CancelFocus();
-                            focusHost!.Stop();
-                            states.Clear();
+                            ClearScanState();
                             attention = 0;
                         }
+                        appScanSkipped = skip;
                     }
-                    if (appSkipped) focusPending = false;
-                    else if (changed || states.Count == 0 || shellOnly && ScanPolicy.ShouldRefreshShell(reasons))
+                    if (appScanSkipped)
+                    {
+                        Publish(foreground);
+                        wake.WaitOne(100);
+                        continue;
+                    }
+                    if (changed || states.Count == 0 || shellOnly && ScanPolicy.ShouldRefreshShell(reasons))
                         SynchronizeRoots(Roots(foreground, attention), foreground);
                     if (DrainChanges(foreground)) Publish(foreground);
                     if (shellOnly || reasons != ScanRefreshReason.None) ApplyRefresh(reasons, now);
                     if (shellOnly && (reasons & ScanRefreshReason.TaskbarLayout) != 0) Publish(foreground);
-                    if (!shellOnly && !appSkipped) PumpFocus(foreground, now, ref attention);
+                    if (!shellOnly && !Cancelled) PumpFocus(foreground, now, ref attention);
                     foreach (var state in states.Values)
                     {
-                        if (stop || !shellOnly && Foreground() != foreground) break;
+                        if (Cancelled || !shellOnly && Foreground() != foreground) break;
                         now = Environment.TickCount64;
                         state.RecheckDisabled(now);
                         // ElementFromHandle during event registration can stall even when

@@ -81,7 +81,7 @@ public sealed partial class TargetScanner
     private void StartFocusRequest(UiaRequest request, nint foreground)
     {
         focusRequest = Task.Run(() => focusHost!.Send(request,
-            () => stop || cancelFocus || Foreground() != foreground, test?.TimeoutMs ?? NodeRetryPolicy.TimeoutMs));
+            () => Cancelled || cancelFocus || Foreground() != foreground, test?.TimeoutMs ?? NodeRetryPolicy.TimeoutMs));
         _ = focusRequest.ContinueWith(_ =>
         {
             try { wake.Set(); } catch (ObjectDisposedException) { }

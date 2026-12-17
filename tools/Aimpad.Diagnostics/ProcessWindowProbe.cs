@@ -22,8 +22,19 @@ internal static class ProcessWindowProbe
             object? uia = null;
             if (visible && !minimized && probes++ < 3)
             {
-                var phase = "ElementFromHandle";
+                var phase = "Initialize";
                 var visited = 0;
+                var timer = Stopwatch.StartNew();
+                long phaseStart = 0;
+                var slowest = (Phase: "", Milliseconds: 0L, Node: 0);
+                void Begin(string operation)
+                {
+                    var elapsed = timer.ElapsedMilliseconds;
+                    var duration = elapsed - phaseStart;
+                    if (duration > slowest.Milliseconds) slowest = (phase, duration, visited);
+                    phase = operation;
+                    Volatile.Write(ref phaseStart, elapsed);
+                }
                 var worker = new Thread(() =>
                 {
                     try
@@ -33,17 +44,17 @@ internal static class ProcessWindowProbe
                         var cache = new CacheRequest { TreeScope = TreeScope.Element };
                         foreach (var property in new[] { AutomationElement.ControlTypeProperty, AutomationElement.IsOffscreenProperty,
                             AutomationElement.IsEnabledProperty, AutomationElement.BoundingRectangleProperty }) cache.Add(property);
+                        Begin("ElementFromHandle");
                         var walk = new IncrementalTreeWalk<AutomationElement>(AutomationElement.FromHandle(window));
                         AutomationElement? Navigate(Func<AutomationElement?> action)
                         {
                             try { return action(); }
                             catch (Exception ex) when (ex is ElementNotAvailableException or COMException or InvalidOperationException or ArgumentException) { errors++; return null; }
                         }
-                        var timer = Stopwatch.StartNew();
                         while (!walk.Complete && timer.ElapsedMilliseconds < 3000)
                             walk.Step(element =>
                             {
-                                phase = "ReadProperties"; Interlocked.Increment(ref visited);
+                                Begin("ReadProperties"); Interlocked.Increment(ref visited);
                                 try
                                 {
                                     var info = element.GetUpdatedCache(cache).Cached;
@@ -59,9 +70,11 @@ internal static class ProcessWindowProbe
                                     }
                                 }
                                 catch (Exception ex) when (ex is ElementNotAvailableException or COMException or InvalidOperationException or ArgumentException) { errors++; }
-                            }, element => { phase = "GetFirstChild"; return Navigate(() => TreeWalker.ControlViewWalker.GetFirstChild(element)); },
-                            element => { phase = "GetNextSibling"; return Navigate(() => TreeWalker.ControlViewWalker.GetNextSibling(element)); });
+                            }, element => { Begin("GetFirstChild"); return Navigate(() => TreeWalker.ControlViewWalker.GetFirstChild(element)); },
+                            element => { Begin("GetNextSibling"); return Navigate(() => TreeWalker.ControlViewWalker.GetNextSibling(element)); });
+                        Begin("Complete");
                         uia = new { walk.Complete, Visited = visited, Errors = errors, Offscreen = offscreen, Disabled = disabled,
+                            SlowestCall = new { slowest.Phase, slowest.Milliseconds, slowest.Node },
                             ValidRectangles = geometry, CenterHitsWindow = hit, Types = types, ElapsedMs = timer.ElapsedMilliseconds };
                     }
                     catch (Exception ex) { uia = new { Failure = ex.GetType().Name, ex.HResult }; }
@@ -69,7 +82,8 @@ internal static class ProcessWindowProbe
                 worker.SetApartmentState(ApartmentState.MTA); worker.Start();
                 if (!worker.Join(5000))
                 {
-                    uia = new { TimedOut = true, Phase = phase, Visited = Volatile.Read(ref visited) };
+                    uia = new { TimedOut = true, Phase = phase, Visited = Volatile.Read(ref visited),
+                        BlockedMs = timer.ElapsedMilliseconds - Volatile.Read(ref phaseStart) };
                     results.Add(new { Handle = $"0x{window:X}", Class = NativeWindows.WindowClass(window), Visible = visible, Minimized = minimized, Uia = uia });
                     break; // Exit this diagnostic process instead of accumulating blocked UIA threads.
                 }
