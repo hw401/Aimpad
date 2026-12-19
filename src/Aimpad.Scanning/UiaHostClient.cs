@@ -37,7 +37,7 @@ public sealed class UiaHostClient(bool shellOnly, Action<UiaMessage> changed, bo
     public int ProcessId => Volatile.Read(ref processId);
     public bool FocusSubscribed => focusSubscribed;
 
-    public UiaMessage Send(UiaRequest request, Func<bool> cancelled, int timeoutMs = NodeRetryPolicy.TimeoutMs)
+    public UiaMessage Send(UiaRequest request, Func<bool> cancelled, int timeoutMs = NodeRetryPolicy.TimeoutMs, Action? whileWaiting = null)
     {
         if (cancelled()) throw new OperationCanceledException();
         if (process is null || process.HasExited)
@@ -90,10 +90,10 @@ public sealed class UiaHostClient(bool shellOnly, Action<UiaMessage> changed, bo
             var initialized = Exchange(new(0, "initialize", ShellOnly: shellOnly, OwnerProcessId: Environment.ProcessId), cancelled, timeoutMs);
             focusSubscribed = initialized.FocusSubscribed;
         }
-        return Exchange(request, cancelled, timeoutMs);
+        return Exchange(request, cancelled, timeoutMs, whileWaiting);
     }
 
-    private UiaMessage Exchange(UiaRequest request, Func<bool> cancelled, int timeoutMs)
+    private UiaMessage Exchange(UiaRequest request, Func<bool> cancelled, int timeoutMs, Action? whileWaiting = null)
     {
         var id = Interlocked.Increment(ref nextId);
         var pending = new TaskCompletionSource<UiaMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -106,6 +106,7 @@ public sealed class UiaHostClient(bool shellOnly, Action<UiaMessage> changed, bo
             while (!pending.Task.IsCompleted)
             {
                 if (cancelled()) { Stop(); throw new OperationCanceledException(); }
+                whileWaiting?.Invoke();
                 var last = phases.GetValueOrDefault(id);
                 if (Environment.TickCount64 - (last?.At ?? startedAt) >= timeoutMs)
                 {

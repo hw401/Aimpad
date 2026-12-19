@@ -284,7 +284,7 @@ internal static class RetryCheck
             }
             Require(scanner.Diagnostics.AppScanPasses >= 2, "Repeated hints starved the slow refresh");
         });
-        await Check("双缓冲在慢重扫超过 200ms 期间持续保留上一轮完整缓存，完成后原子切换", async () =>
+        await Check("无失效提示的刷新逐片替换，保留未访问的目标且不修改历史快照", async () =>
         {
             var mode = "success";
             using var scanner = Create("success", 2000, (root, _) => ScanPolicy.IsShellScope(root.Scope) ? "success" : mode);
@@ -292,29 +292,98 @@ internal static class RetryCheck
             var original = App(scanner)!.Targets;
             mode = "slow-rescan";
             scanner.RequestRefresh(ScanRefreshReason.Explicit);
-            await Task.Delay(320); // Longer than the old 200ms RetainedUntil cliff while slow-rescan (~640ms) is still running.
+            await Until(scanner, () => App(scanner) is { Complete: false } part &&
+                part.Targets.Any(t => t.Name == "rescan-0"));
             var mid = App(scanner)!;
-            Require(ReferenceEquals(original, mid.Targets) && mid.Targets.All(t => t.Name == "fixture"), "Double-buffer rebuilt or mixed targets mid-rescan");
+            Require(original.All(t => t.Name == "fixture") && mid.Targets.Length == 4 && mid.Targets.Any(t => t.Name == "fixture"),
+                "Partial update mutated a snapshot or lost an untouched target");
             await Until(scanner, () => App(scanner) is { Complete: true } snap && snap.Targets.Any(t => t.Name == "rescan-0"));
             Require(App(scanner)!.Targets.Length == 4 && App(scanner)!.Targets.All(t => t.Name.StartsWith("rescan-", StringComparison.Ordinal)),
-                "Completed rescan did not atomically swap buffer");
+                "Completed rescan retained stale targets");
         });
         foreach (var subtree in new[] { false, true })
-        await Check((subtree ? "局部" : "整窗") + "慢扫描不能覆盖更新的坐标，原范围重新扫描", async () =>
+        await Check((subtree ? "局部" : "整窗") + "慢扫描不能覆盖更新的坐标，无需废弃无关进度", async () =>
         {
             using var scanner = Create("success", dynamic: (root, start) => root.Handle != 11 || start == 1
                 ? "success" : start == 2 ? "slow-rescan" : "shifted");
             await Until(scanner, () => App(scanner) is { Complete: true, Targets.Length: 4 });
             if (subtree) scanner.NotifyChange(11, new(ScanRefreshReason.Structure, RuntimeId: "fixture:1", StructureChangeType: 2));
             else scanner.RequestRefresh();
-            await Until(scanner, () => App(scanner)?.Complete == false);
+            await Until(scanner, () => App(scanner) is { Complete: false } part &&
+                part.Targets.Any(t => t.Name == (subtree ? "rescan-1" : "rescan-0")));
             scanner.NotifyChange(11, new(ScanRefreshReason.Property, RuntimeId: "fixture:100",
                 PropertyId: AutomationEventSink.BoundingRectanglePropertyId, X: 3022, Y: 10, Width: 20, Height: 20));
-            await Until(scanner, () => scanner.Diagnostics.LeafPatches > 0 && App(scanner)?.Complete == true);
+            await Until(scanner, () => App(scanner) is { Complete: true } snap &&
+                snap.Targets.Any(t => t.Id == "fixture-100" && t.Bounds.X == 3022));
             var result = App(scanner)!;
-            Require(scanner.Diagnostics.SupersededScans == 1 && result.Targets.Single(t => t.Id == "fixture-100").Bounds.X == 3022 &&
-                scanner.Diagnostics.SubtreeScanPasses == (subtree ? 1 : 0) && scanner.Diagnostics.AppScanPasses == (subtree ? 1 : 2),
+            Require(scanner.Diagnostics.SupersededScans == 0 && result.Targets.Single(t => t.Id == "fixture-100").Bounds.X == 3022 &&
+                scanner.Diagnostics.SubtreeScanPasses == (subtree ? 2 : 0) && scanner.Diagnostics.AppScanPasses == (subtree ? 1 : 2),
                 "Older completion won or original scan scope was lost");
+        });
+        await Check("兄弟子树交替推进，撤销旧坐标，重启其中一个不影响另一个", async () =>
+        {
+            using var scanner = Create("branches", dynamic: (root, start) => root.Handle != 11 ? "success" :
+                start == 1 ? "branches" : "branches-slow" + start);
+            await Until(scanner, () => App(scanner) is { Complete: true, Targets.Length: 7 });
+            var old = App(scanner)!;
+            void Change(string id) => scanner.NotifyChange(11, new(ScanRefreshReason.Structure, id, StructureChangeType: 2));
+            Change("fixture:0");
+            Change("fixture:1");
+            await Until(scanner, () => App(scanner) is { Complete: false, Targets.Length: 1 });
+            Require(App(scanner)!.Targets.Single().Id == "fixture-2", "Sibling was removed or stale descendants survived");
+            await Until(scanner, () => App(scanner) is { Complete: false } part &&
+                part.Targets.Any(t => t.Name == "branches-slow2-0") && part.Targets.Any(t => t.Name == "branches-slow3-1"));
+            Require(scanner.Diagnostics.SubtreeScanPasses == 0, "Walks ran serially");
+            Change("fixture:0");
+            await Until(scanner, () => App(scanner) is { Complete: true, Targets.Length: 7 });
+            var settled = App(scanner)!;
+            Require(old.Targets.All(t => t.Name.StartsWith("branches-") && !t.Name.Contains("slow")) &&
+                settled.Targets.Any(t => t.Name == "branches-slow4-11") &&
+                settled.Targets.Any(t => t.Name == "branches-slow3-101") &&
+                !settled.Targets.Any(t => t.Name.StartsWith("branches-slow2-")) &&
+                scanner.Diagnostics is { AppScanPasses: 1, SubtreeScanPasses: 2, SupersededScans: 1, TransportFailures: 0 },
+                "Cancelled work reappeared or a sibling lost its progress");
+        });
+        await Check("父级删除撤销正在扫描的分支，迟到的结果不能回流", async () =>
+        {
+            using var scanner = Create("success", dynamic: (root, start) =>
+                root.Handle == 11 && start > 1 ? "branches-slow" : "branches");
+            await Until(scanner, () => App(scanner) is { Complete: true, Targets.Length: 7 });
+            scanner.NotifyChange(11, new(ScanRefreshReason.Structure, "fixture:1", StructureChangeType: 2));
+            await Until(scanner, () => App(scanner) is { Complete: false } part && part.Targets.Any(t => t.Name == "branches-slow-1"));
+            scanner.NotifyChange(11, new(ScanRefreshReason.Structure, "fixture:-1", "fixture:1", StructureChangeType: 1));
+            await Until(scanner, () => scanner.Diagnostics.SupersededScans == 1);
+            await Task.Delay(350);
+            Require(App(scanner) is { Complete: true, Targets.Length: 4 } result &&
+                !result.Entries.Any(e => e.Ancestors.Contains("fixture:1")) && scanner.Diagnostics.SubtreeScanPasses == 0,
+                "An old slice restored removed entries");
+        });
+        await Check("慢整窗扫描与新子树交替发布，旧整窗完成不能覆盖较新的子树", async () =>
+        {
+            using var scanner = Create("success", dynamic: (root, start) => root.Handle != 11 || start == 1
+                ? "success" : start == 2 ? "slow-rescan" : "shifted");
+            await Until(scanner, () => App(scanner) is { Complete: true, Targets.Length: 4 });
+            scanner.RequestRefresh();
+            await Until(scanner, () => App(scanner)!.Targets.Any(t => t.Name == "rescan-0"));
+            scanner.NotifyChange(11, new(ScanRefreshReason.Structure, "fixture:1", StructureChangeType: 2));
+            await Until(scanner, () => scanner.Diagnostics.SubtreeScanPasses == 1);
+            await Until(scanner, () => scanner.Diagnostics.AppScanPasses == 2 && App(scanner)?.Complete == true);
+            var result = App(scanner)!;
+            Require(result.Targets.Length == 4 && result.Targets.Single(t => t.Id == "fixture-1").Bounds.X == 52 &&
+                result.Targets.Single(t => t.Id == "fixture-100").Bounds.X == 3022 &&
+                result.Targets.Any(t => t.Name == "rescan-2") && scanner.Diagnostics.SupersededScans == 0,
+                "Ancestor replayed stale results or lost unrelated progress");
+        });
+        await Check("宿主卡在单个节点时仍能及时撤销坐标", async () =>
+        {
+            using var scanner = Create("success", 3000, (root, start) =>
+                root.Handle == 11 && start == 2 ? "hang" : "success");
+            await Until(scanner, () => App(scanner) is { Complete: true, Targets.Length: 4 });
+            scanner.RequestRefresh();
+            await Task.Delay(300);
+            scanner.NotifyChange(11, new(ScanRefreshReason.Structure, "fixture:-1", "fixture:1", StructureChangeType: 1));
+            await Until(scanner, () => App(scanner) is { Targets.Length: 2 }, 900);
+            Require(scanner.Diagnostics.TransportFailures == 0, "Removal waited for host timeout");
         });
         await Check("任务栏失效丢弃旧批次，等量图标延迟移动后收敛，桌面保持不变", async () =>
         {

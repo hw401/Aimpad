@@ -7,7 +7,8 @@ namespace Aimpad.Scanning;
 public sealed record UiaRequest(long Id, string Operation, long Handle = 0, long HitWindow = 0,
     ScanScope Scope = ScanScope.Foreground, long Foreground = 0, bool ShellOnly = false,
     bool VerifyOcclusion = true, int OwnerProcessId = 0, string? TestBehavior = null, NodeRecovery? Recovery = null, long Cycle = 0,
-    string? SubtreeRuntimeId = null, string[]? SubtreeAncestors = null);
+    string? SubtreeRuntimeId = null, string[]? SubtreeAncestors = null, long[]? CancelCycles = null,
+    long? ExplorerTab = null);
 
 public enum NodeRejection { None, Type, Visibility, Hit, Failed, Disabled }
 
@@ -102,7 +103,7 @@ public sealed record WireTarget(string Id, string Name, double X, double Y, doub
 public sealed record WireScan(bool Complete, int Visited, int PendingDepth,
     int RejectedType, int RejectedVisibility, int RejectedHit, int Errors, long ElapsedMs,
     int NodeRetries = 0, int SkippedNodes = 0, int SkippedBranches = 0, int UndefinedTargets = 0,
-    WireCachedTarget[]? Entries = null, string? RootRuntimeId = null)
+    WireCachedTarget[]? Entries = null, string? RootRuntimeId = null, string? ActiveTabRuntimeId = null)
 {
     public static WireScan Capture(IScanSession session, nint foreground)
     {
@@ -112,7 +113,8 @@ public sealed record WireScan(bool Complete, int Visited, int PendingDepth,
         return new(value.Complete, value.Visited, value.PendingDepth, value.RejectedType, value.RejectedVisibility,
             value.RejectedHit, value.Errors, value.ElapsedMs,
             value.NodeRetries, value.SkippedNodes, value.SkippedBranches, value.UndefinedTargets,
-            value.Complete ? Array.ConvertAll(value.Entries, WireCachedTarget.From) : null, value.RootRuntimeId);
+            value.Complete ? Array.ConvertAll(value.Entries, WireCachedTarget.From) : null, value.RootRuntimeId,
+            (session as ScanSession)?.ActiveTabRuntimeId);
     }
 
     public CachedTarget[] GetEntries(NodeRecovery recovery) => Complete

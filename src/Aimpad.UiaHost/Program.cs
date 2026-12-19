@@ -30,9 +30,10 @@ internal static class Program
         var fixture = Array.IndexOf(args, "--fixture") >= 0;
         NativeAutomationEvents? api = null;
         AutomationEventSink? focus = null;
-        var sessions = new Dictionary<long, IScanSession>();
+        var sessions = new Dictionary<(long Handle, long Cycle), IScanSession>();
         var subscriptions = new Dictionary<long, ScanSubscriptions>();
         var nodeIndex = new Dictionary<long, Dictionary<string, AutomationElement>>();
+        var indexedTabs = new Dictionary<long, long?>();
         UiaRequest? activeRequest = null;
         void Progress(string phase) => Write(new("progress", activeRequest!.Id, Handle: activeRequest.Handle, Phase: phase));
         void NodeChanged(NodeProgress node) => Write(new("progress", activeRequest!.Id, Handle: activeRequest.Handle, Phase: node.Phase, Node: node, Cycle: activeRequest.Cycle));
@@ -63,6 +64,7 @@ internal static class Program
                 request = JsonSerializer.Deserialize<UiaRequest>(line) ?? throw new InvalidOperationException("Invalid request");
                 activeRequest = request;
                 var response = new UiaMessage("reply", request.Id);
+                var key = (request.Handle, request.Cycle);
                 switch (request.Operation)
                 {
                     case "initialize":
@@ -95,16 +97,19 @@ internal static class Program
                         {
                             if (FixtureProvider.TryCreate(root, request.TestBehavior ?? "success", request.Recovery, NodeChanged,
                                 request.SubtreeRuntimeId, request.SubtreeAncestors, out var fixtureSession))
-                                sessions[request.Handle] = fixtureSession!;
+                                sessions[key] = fixtureSession!;
                             else
                                 response = response with { SubtreeResolved = false };
                         }
                         else if (!string.IsNullOrWhiteSpace(request.SubtreeRuntimeId))
                         {
-                            if (nodeIndex.TryGetValue(request.Handle, out var map) && map.TryGetValue(request.SubtreeRuntimeId, out var subtreeElement))
-                                sessions[request.Handle] = new ScanSession(root, request.VerifyOcclusion, recovery: request.Recovery, nodeProgress: NodeChanged,
+                            // Win11 Explorer reuses the same top-level HWND for all tabs.
+                            // Never resume a subtree through the previous tab's COM index.
+                            if (indexedTabs.GetValueOrDefault(request.Handle) == request.ExplorerTab &&
+                                nodeIndex.TryGetValue(request.Handle, out var map) && map.TryGetValue(request.SubtreeRuntimeId, out var subtreeElement))
+                                sessions[key] = new ScanSession(root, request.VerifyOcclusion, recovery: request.Recovery, nodeProgress: NodeChanged,
                                     startElement: subtreeElement, baseAncestors: request.SubtreeAncestors,
-                                    onNodeResolved: (id, element) => IndexNode(request.Handle, id, element));
+                                    onNodeResolved: (id, element) => IndexNode(request.Handle, id, element), explorerTab: (nint?)request.ExplorerTab);
                             else
                                 response = response with { SubtreeResolved = false };
                         }
@@ -112,22 +117,30 @@ internal static class Program
                         {
                             // Desktop and taskbar only receive full refreshes. They never resolve subtrees.
                             var indexSubtrees = !ScanPolicy.IsShellScope(root.Scope);
+                            indexedTabs[request.Handle] = request.ExplorerTab;
                             if (indexSubtrees) nodeIndex[request.Handle] = new(StringComparer.Ordinal);
                             else nodeIndex.Remove(request.Handle);
-                            sessions[request.Handle] = new ScanSession(root, request.VerifyOcclusion, recovery: request.Recovery, nodeProgress: NodeChanged,
-                                onNodeResolved: indexSubtrees ? (id, element) => IndexNode(request.Handle, id, element) : null);
+                            sessions[key] = new ScanSession(root, request.VerifyOcclusion, recovery: request.Recovery, nodeProgress: NodeChanged,
+                                onNodeResolved: indexSubtrees ? (id, element) => IndexNode(request.Handle, id, element) : null,
+                                explorerTab: (nint?)request.ExplorerTab);
                         }
                         break;
                     case "advance":
-                        var session = sessions[request.Handle]; session.Advance(40);
+                        var session = sessions[key]; session.Advance(40);
                         var scan = WireScan.Capture(session, (nint)request.Foreground);
-                        if (session.Complete) sessions.Remove(request.Handle);
+                        if (session.Complete) sessions.Remove(key);
                         response = response with { Scan = scan };
+                        break;
+                    case "cancel":
+                        foreach (var cycle in request.CancelCycles ?? [])
+                            sessions.Remove((request.Handle, cycle));
                         break;
                     case "remove":
                         Progress("RemoveEvents");
-                        sessions.Remove(request.Handle);
+                        foreach (var old in sessions.Keys.Where(k => k.Handle == request.Handle).ToArray())
+                            sessions.Remove(old);
                         nodeIndex.Remove(request.Handle);
+                        indexedTabs.Remove(request.Handle);
                         if (subscriptions.Remove(request.Handle, out var removed)) removed.Dispose();
                         break;
                     default: throw new ArgumentException("Unknown operation");

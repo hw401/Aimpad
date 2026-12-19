@@ -32,11 +32,12 @@ public sealed partial class InputEngine
     private void CancelSnap()
     {
         snapping = false;
+        SnapTarget = null;
         snapPadDirection = default;
         SnapVisual = default;
     }
 
-    private void StartSnap(Vec origin, Vec goal, double scale, double nowMs, double deltaSeconds, Vec padDirection = default)
+    private void StartSnap(Target target, Vec origin, Vec goal, double scale, double nowMs, double deltaSeconds, Vec padDirection = default)
     {
         cursorVelocity = remainder = default;
         var distance = (goal - origin).Length;
@@ -46,6 +47,7 @@ public sealed partial class InputEngine
             CancelSnap();
             return;
         }
+        SnapTarget = target;
         snapStart = origin;
         snapGoal = goal;
         snapPadDirection = padDirection;

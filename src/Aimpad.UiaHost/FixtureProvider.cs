@@ -39,6 +39,12 @@ internal static class FixtureProvider
         {
             for (var index = 0; index < (behavior == "slow-progress" ? 18 : 3); index++) tree.Add(new(index));
             tree.Children[1].Add(new(100));
+            if (behavior.StartsWith("branches", StringComparison.Ordinal))
+            {
+                tree.Children[0].Add(new(10));
+                tree.Children[0].Add(new(11));
+                tree.Children[1].Add(new(101));
+            }
             if (behavior == "subtree-v2") tree.Children[1].Add(new(101));
             if (behavior == "shift-after-hang" && recovery.Failures.ContainsKey("fixture:1|Read")) tree.Children.RemoveAt(0);
         }
@@ -56,6 +62,7 @@ internal static class FixtureProvider
             if (behavior == "disabled" && node.Id == 2) return new(Rejection: NodeRejection.Disabled);
             if (behavior == "slow-progress") Thread.Sleep(200);
             if (behavior == "slow-rescan") Thread.Sleep(160);
+            if (behavior.StartsWith("branches-slow", StringComparison.Ordinal)) Thread.Sleep(85);
             if (node.Id == 1)
             {
                 var calls = failures.GetValueOrDefault(node.Id); failures[node.Id] = calls + 1;
@@ -76,7 +83,8 @@ internal static class FixtureProvider
                 };
             }
             var unknown = behavior == "undefined" && node.Id == 1;
-            var name = behavior == "subtree-v2" && node.Id == 100 ? "fixture-100-v2" :
+            var name = behavior.StartsWith("branches", StringComparison.Ordinal) ? behavior + "-" + node.Id :
+                behavior == "subtree-v2" && node.Id == 100 ? "fixture-100-v2" :
                 behavior == "slow-rescan" ? "rescan-" + node.Id :
                 unknown ? null : "fixture";
             var label = NodeRetryPolicy.Label(name, unknown ? null : "ControlType.Button");

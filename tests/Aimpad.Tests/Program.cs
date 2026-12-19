@@ -293,6 +293,18 @@ var tests = new (string Name, Action Run)[]
         e.Tick(default, targets, 400, 0.008);
         Equal(new Vec(2000, 0), d.Cursor);
     }),
+    ("失效目标取消进行中的滑动，松开方向键后不再移向旧坐标", () =>
+    {
+        var (d, e) = Engine();
+        Target[] targets = [T("old", 500, 0)];
+        e.Tick(new ControllerState { DPad = new(1, 0) }, targets, 10, 0.008);
+        var current = d.Cursor;
+        True(e.SnapTarget == targets[0] && e.SnapVisual.Active);
+        e.CancelInvalidTarget();
+        e.Tick(default, Array.Empty<Target>(), 210, 0.008);
+        Equal(current, d.Cursor);
+        True(e.SnapTarget is null && !e.SnapVisual.Active);
+    }),
     ("十字键按边缘距离排序，跳过被遮挡落点，斜向一次跳转", () =>
     {
         var d = new FakeDesktop(); var e = new InputEngine(d, new(), p => p.X == 60 ? 99 : 0);

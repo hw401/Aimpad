@@ -18,6 +18,11 @@ public static class NativeWindows
     [StructLayout(LayoutKind.Sequential)]
     private struct Rect { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")] private static extern bool GetWindowRect(nint window, out Rect rect);
+    internal static nint WindowAtCenter(nint handle)
+    {
+        if (!GetWindowRect(handle, out var r) || r.Right <= r.Left || r.Bottom <= r.Top) return 0;
+        return WindowFromPoint(new Point { X = (r.Left + r.Right) / 2, Y = (r.Top + r.Bottom) / 2 });
+    }
     public static bool NearWindow(nint handle, Vec origin, double radius) =>
         GetWindowRect(handle, out var rect) && origin.X >= rect.Left - radius && origin.X <= rect.Right + radius &&
         origin.Y >= rect.Top - radius && origin.Y <= rect.Bottom + radius;

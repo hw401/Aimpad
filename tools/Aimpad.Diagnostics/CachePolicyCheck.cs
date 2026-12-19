@@ -53,11 +53,13 @@ internal static class CachePolicyCheck
             IsEnabled: false, X: 0), SubtreeResolved: false);
         var wireRoundTrip = JsonSerializer.Deserialize<UiaMessage>(message.Serialize()) == message;
         wireRoundTrip &= CheckFrames(message);
+        var tabPruning = CheckTabPruning();
         var passed = appDoesNotExpire && desktopDisabledWhileAppFocused && desktopRestoredOnFocus && taskbarAlwaysAvailable
-            && desktopCacheNotDeleted && nearbyMatches && indexedFilter && wireRoundTrip;
+            && desktopCacheNotDeleted && nearbyMatches && indexedFilter && wireRoundTrip && tabPruning;
         var result = new
         {
             Passed = passed, NearbyMatches = nearbyMatches, IndexedFilter = indexedFilter, WireRoundTrip = wireRoundTrip,
+            TabPruning = tabPruning,
             AppCacheDoesNotExpire = appDoesNotExpire,
             DesktopDisabledWhileAppFocused = desktopDisabledWhileAppFocused, DesktopRestoredOnDesktopFocus = desktopRestoredOnFocus,
             TaskbarAlwaysAvailable = taskbarAlwaysAvailable, DesktopCacheNotDeleted = desktopCacheNotDeleted,
@@ -65,6 +67,41 @@ internal static class CachePolicyCheck
         };
         DiagnosticHelpers.WriteJson(output, result);
         return passed ? 0 : 1;
+    }
+
+    private static bool CheckTabPruning()
+    {
+        // Mirror Win11 Explorer's two overlapping content branches, followed
+        // by the shared tab strip. Split visit and FirstChild across slices.
+        foreach (var hidden in new string?[] { "A", "B", null })
+        {
+            var read = new List<string>();
+            var indexed = new List<string>();
+            var expanded = new List<string>();
+            var session = new NodeScanSession<string>(new(1, 1, ScanScope.Foreground), null, null,
+                () => "window", id =>
+                {
+                    read.Add(id);
+                    return id is "fileA" or "fileB" or "strip"
+                        ? new(new(id, id, id == "strip" ? 0 : 100, 0, 20, 20, 1))
+                        : new(Rejection: NodeRejection.Type);
+                },
+                id =>
+                {
+                    expanded.Add(id);
+                    return id switch { "window" => "A", "A" => "fileA", "B" => "fileB", _ => null };
+                },
+                id => id switch { "A" => "B", "B" => "strip", _ => null },
+                id => id, onNodeResolved: (id, _) => indexed.Add(id),
+                skipRootChild: hidden == null ? null : (_, id) => id == hidden);
+            for (var i = 0; i < 50 && !session.Complete; i++) session.Advance(100, 1);
+            var expected = new[] { "window", "A", "fileA", "B", "fileB", "strip" }
+                .Where(id => hidden == null || id != hidden && id != "file" + hidden).ToArray();
+            if (!session.Complete || !read.SequenceEqual(expected) || !expanded.SequenceEqual(expected) ||
+                !indexed.SequenceEqual(expected) || !session.Capture(1).Targets.Select(t => t.Id)
+                    .SequenceEqual([hidden == "A" ? "fileB" : "fileA", "strip"])) return false;
+        }
+        return true;
     }
 
     private static bool CheckFrames(UiaMessage change)
@@ -76,7 +113,8 @@ internal static class CachePolicyCheck
             change,
             new("progress", 500, -12, Node: new("id|Read", "GetUpdatedCache", 2, true), Phase: "GetUpdatedCache", Cycle: 32768),
             new("progress", 500, -12, Node: new("id|Read", "GetUpdatedCache", 0, false, ReadCompleted: true, Read: read), Phase: "GetUpdatedCache", Cycle: 32768),
-            new("reply", 501, Scan: new(true, 1, 0, 0, 0, 0, 0, 9, Entries: [new(target, "id", ["父"], true)]))
+            new("reply", 501, Scan: new(true, 1, 0, 0, 0, 0, 0, 9, Entries: [new(target, "id", ["父"], true)],
+                ActiveTabRuntimeId: "tab"))
         ];
         using var stream = new MemoryStream();
         using var writer = new BinaryWriter(stream);

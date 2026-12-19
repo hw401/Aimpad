@@ -12,7 +12,7 @@ public sealed partial class TargetScanner
         var changed = previous.Foreground != foreground;
         foreach (var state in states.Values)
         {
-            if (state.Active || state.Dirty || state.DirtySubtrees.Count > 0) pending++;
+            pending += state.Jobs.Count + (state.Dirty ? 1 : 0);
             var watching = WatchActive(state);
             if (watching) subscribed++;
             if (state.Published is not { } root) continue;

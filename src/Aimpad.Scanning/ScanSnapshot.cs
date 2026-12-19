@@ -19,6 +19,18 @@ public sealed record ScanSnapshot(RootScanSnapshot[] Roots, long Created, nint F
         .Where(root => ScanPolicy.IsUsable(root.Root.Scope, root.Foreground, foreground, desktopHasFocus))
         .SelectMany(root => root.Candidates(now));
 
+    public bool ContainsTarget(Target target, nint foreground, bool desktopHasFocus)
+    {
+        foreach (var root in Roots)
+        {
+            if (!ScanPolicy.IsUsable(root.Root.Scope, root.Foreground, foreground, desktopHasFocus)) continue;
+            foreach (var current in root.Targets)
+                if (current.Window == target.Window && current.Bounds == target.Bounds && current.Id == target.Id)
+                    return true;
+        }
+        return false;
+    }
+
     public void CollectNearby(nint foreground, bool desktopHasFocus, Vec origin, double radius,
         Func<Vec, nint> rootAt, List<Target> result)
     {

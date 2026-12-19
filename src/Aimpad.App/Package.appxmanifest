@@ -10,7 +10,7 @@
   <Identity
     Name="Aimpad.Desktop"
     Publisher="CN=Aimpad"
-    Version="0.12.2.0" />
+    Version="0.13.1.0" />
 
   <Properties>
     <DisplayName>Aimpad</DisplayName>

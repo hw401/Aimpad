@@ -38,18 +38,29 @@ public sealed class ScanSession : IScanSession
     private readonly NodeScanSession<AutomationElement> session;
 
     public bool Complete => session.Complete;
+    internal string? ActiveTabRuntimeId { get; private set; }
 
     public ScanSession(ScanRoot root, bool verifyOcclusion = true, NodeRecovery? recovery = null, Action<NodeProgress>? nodeProgress = null,
-        AutomationElement? startElement = null, string[]? baseAncestors = null, Action<string, AutomationElement>? onNodeResolved = null)
+        AutomationElement? startElement = null, string[]? baseAncestors = null, Action<string, AutomationElement>? onNodeResolved = null,
+        nint? explorerTab = null)
     {
         this.root = root; this.verifyOcclusion = verifyOcclusion;
         cache = CreateElementCacheRequest();
+        var active = explorerTab ?? (ExplorerTabs.AppliesTo(root) ? ExplorerTabs.Active(root.Handle) : 0);
+        // Win11 文件资源管理器专用：只检查顶层窗口的直接子节点。
+        // 在读取、索引和枚举子项前剪掉后台 ShellTabWindowClass，保留公共标签栏。
+        bool SkipBackgroundTab(AutomationElement node, string? id)
+        {
+            var hwnd = (nint)node.Current.NativeWindowHandle;
+            if (hwnd == active) ActiveTabRuntimeId = id;
+            return ExplorerTabs.IsBackground(root.Handle, active, hwnd);
+        }
         session = new(root, recovery, nodeProgress,
             startElement is not null ? () => startElement : () => AutomationElement.FromHandle(root.Handle), Read,
             element => TreeWalker.ControlViewWalker.GetFirstChild(element),
             element => TreeWalker.ControlViewWalker.GetNextSibling(element),
             element => string.Join(".", element.GetRuntimeId()),
-            baseAncestors, onNodeResolved);
+            baseAncestors, onNodeResolved, active != 0 && startElement is null ? SkipBackgroundTab : null);
     }
 
     public static CacheRequest CreateElementCacheRequest()

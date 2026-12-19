@@ -22,6 +22,8 @@ public sealed class NodeScanSession<T> : IScanSession where T : class
     private readonly Func<T, string> identify;
     private readonly string[] baseAncestors;
     private readonly Action<string, T>? onNodeResolved;
+    private readonly Func<T, string?, bool>? skipRootChild;
+    private T? pruned;
     private readonly Dictionary<T, string?> identities = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<string>? unreplayed;
     private readonly IncrementalTreeWalk<T>? walk;
@@ -30,7 +32,8 @@ public sealed class NodeScanSession<T> : IScanSession where T : class
 
     public NodeScanSession(ScanRoot root, NodeRecovery? recovery, Action<NodeProgress>? progress,
         Func<T?> create, Func<T, NodeReadResult> read, Func<T, T?> first, Func<T, T?> next, Func<T, string> identify,
-        string[]? baseAncestors = null, Action<string, T>? onNodeResolved = null)
+        string[]? baseAncestors = null, Action<string, T>? onNodeResolved = null,
+        Func<T, string?, bool>? skipRootChild = null)
     {
         this.root = root; this.recovery = recovery ?? NodeRecovery.Empty(); this.progress = progress;
         if (this.recovery.Reads.Count > 0) unreplayed = new(this.recovery.Reads.Keys);
@@ -38,6 +41,7 @@ public sealed class NodeScanSession<T> : IScanSession where T : class
         this.identify = identify;
         this.baseAncestors = baseAncestors ?? Array.Empty<string>();
         this.onNodeResolved = onNodeResolved;
+        this.skipRootChild = skipRootChild;
         var node = Execute("r|FromHandle", "FromHandle", create, null);
         if (node is not null) walk = new(node);
     }
@@ -50,6 +54,14 @@ public sealed class NodeScanSession<T> : IScanSession where T : class
         var id = Execute(path + "|Identity", "GetRuntimeId", () => identify(node), null);
         var normalized = string.IsNullOrWhiteSpace(id) ? null : id;
         identities[node] = normalized;
+        if (skipRootChild != null && walk!.PendingDepth == 2 &&
+            Execute(path + "|Prune", "CheckBranch", () => skipRootChild(node, normalized), true))
+        {
+            // The next operation for this frame is FirstChild, possibly in a
+            // later time slice. NextSibling must still run on the parent.
+            pruned = node;
+            return normalized;
+        }
         if (normalized is not null)
         {
             if (path == "r") rootRuntimeId ??= normalized;
@@ -99,6 +111,7 @@ public sealed class NodeScanSession<T> : IScanSession where T : class
             walk.Step(node =>
             {
                 var id = Identity(node, operation.Path);
+                if (ReferenceEquals(node, pruned)) return;
                 var key = (id ?? operation.Path) + "|Read";
                 unreplayed?.Remove(key);
                 if (recovery.Reads.ContainsKey(key)) return;
@@ -110,7 +123,11 @@ public sealed class NodeScanSession<T> : IScanSession where T : class
                     result = result with { RuntimeId = id };
                 recovery.Reads[key] = result;
                 progress?.Invoke(new(key, "GetUpdatedCache", 0, false, ReadCompleted: true, Read: result));
-            }, node => Execute((Identity(node, operation.Path) ?? operation.Path) + "|FirstChild", "GetFirstChild", () => first(node), null),
+            }, node =>
+            {
+                if (ReferenceEquals(node, pruned)) { pruned = null; return null; }
+                return Execute((Identity(node, operation.Path) ?? operation.Path) + "|FirstChild", "GetFirstChild", () => first(node), null);
+            },
                 node =>
                 {
                     var sibling = Execute((Identity(node, operation.Path) ?? operation.Path) + "|NextSibling", "GetNextSibling", () => next(node), null);

@@ -50,6 +50,16 @@ public sealed partial class InputEngine
     private string? capturedId;
     private Box capturedBounds;
     private bool escapingCapture;
+    public Target? SnapTarget { get; private set; }
+
+    public void CancelInvalidTarget()
+    {
+        CancelSnap();
+        capturedId = null;
+        escapingCapture = false;
+        nextSnap = 0;
+    }
+
     public bool IsDragging => leftClick.IsDragging;
     public bool Paused { get; private set; }
     public string LastAction { get; private set; } = L.Get("ActionWaitNeutral");
@@ -169,7 +179,7 @@ public sealed partial class InputEngine
                 candidates.Clear();
                 if (target is not null)
                 {
-                    StartSnap(origin, goal, scale, nowMs, deltaSeconds, lastPad);
+                    StartSnap(target, origin, goal, scale, nowMs, deltaSeconds, lastPad);
                     LastAction = L.Format("ActionDPadSnap", target.Name);
                 }
                 else LastAction = L.Get("ActionNoTarget");
@@ -235,7 +245,7 @@ public sealed partial class InputEngine
                     escapingCapture = false;
                     nextSnap = nowMs + (moving ? settings.RepeatMs : Math.Max(330, settings.RepeatMs));
                     LastAction = L.Format("ActionStickSnap", target.Name);
-                    StartSnap(origin, goal, scale, nowMs, deltaSeconds);
+                    StartSnap(target, origin, goal, scale, nowMs, deltaSeconds);
                 }
                 else
                 {

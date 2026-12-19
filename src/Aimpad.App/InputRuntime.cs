@@ -38,6 +38,7 @@ internal sealed class InputRuntime : IDisposable
     private string controllerId = "";
     private bool lesson, practicing, desktopHasFocus, reset;
     private nint foreground = -1;
+    private ScanSnapshot? lastQuery;
     private volatile bool stopping;
     private int resetVersion;
     private InputFrame latest;
@@ -151,7 +152,14 @@ internal sealed class InputRuntime : IDisposable
             var searching = settings.SnapEnabled && !engine.IsDragging &&
                 (state.DPad != default || state.Left.Length > settings.DeadZone);
             if (searching || engine.SnapVisual.Active) scale = Native.DpiScaleAt(desktop.Cursor);
+            var snapshot = scanner.Snapshot;
+            if (engine.SnapTarget is { } target && !ReferenceEquals(lastQuery, snapshot))
+            {
+                if (!snapshot.ContainsTarget(target, foreground, desktopHasFocus)) engine.CancelInvalidTarget();
+                lastQuery = snapshot;
+            }
             engine.Tick(state, queryTargets, now, dt, scale);
+            if (engine.SnapTarget is null) lastQuery = null;
             nearby.Clear();
         }
         if (scrollGate.Poll((long)now, desktop.Scrolled)) scanner.RequestRefresh(ScanRefreshReason.Input);
@@ -163,16 +171,17 @@ internal sealed class InputRuntime : IDisposable
     private IReadOnlyList<Target> QueryTargets(Vec origin, double radius)
     {
         scanner.CheckNearbyTaskbar(origin, radius);
+        lastQuery = scanner.Snapshot;
         if (double.IsPositiveInfinity(radius))
         {
             // D-pad searches rank cached controls before testing visibility.
             nearby.Clear();
-            foreach (var root in scanner.Snapshot.Roots)
+            foreach (var root in lastQuery.Roots)
                 if (ScanPolicy.IsUsable(root.Root.Scope, root.Foreground, foreground, desktopHasFocus))
                     nearby.AddRange(root.Targets);
             return nearby;
         }
-        scanner.Snapshot.CollectNearby(foreground, desktopHasFocus, origin, radius, NativeWindows.RootAt, nearby);
+        lastQuery.CollectNearby(foreground, desktopHasFocus, origin, radius, NativeWindows.RootAt, nearby);
         return nearby;
     }
 

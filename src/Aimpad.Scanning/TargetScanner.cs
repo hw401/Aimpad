@@ -205,7 +205,14 @@ public sealed partial class TargetScanner : IDisposable
     { refresh.Signal(reason); try { wake.Set(); } catch (ObjectDisposedException) { } }
 
     private UiaMessage Send(UiaHostClient client, UiaRequest request, nint foreground, int? timeout = null) =>
-        client.Send(request, () => Cancelled || !shellOnly && Foreground() != foreground, timeout ?? test?.TimeoutMs ?? NodeRetryPolicy.TimeoutMs);
+        client.Send(request, () => Cancelled || !shellOnly && Foreground() != foreground,
+            timeout ?? test?.TimeoutMs ?? NodeRetryPolicy.TimeoutMs,
+            // Stay responsive to removals even when a provider stalls inside
+            // one node. This callback runs only on the coordinator thread.
+            !shellOnly && request.Operation is "begin" or "advance" ? () =>
+            {
+                if (DrainChanges(foreground)) Publish(foreground);
+            } : null);
 
     private void Report(ScanFailureDiagnostic entry)
     {
@@ -213,10 +220,10 @@ public sealed partial class TargetScanner : IDisposable
         if (test is null) _ = ScanFailureLog.AppendAsync(entry); else test.FailureReported?.Invoke(entry);
     }
 
-    private void ApplyNode(RootState state, NodeProgress node, string kind = "NodeError")
+    private void ApplyNode(RootState state, ScanWork job, NodeProgress node, string kind = "NodeError")
     {
-        var previous = state.Recovery.Failures.GetValueOrDefault(node.Key);
-        state.Recovery.Apply(node);
+        var previous = job.Recovery.Failures.GetValueOrDefault(node.Key);
+        job.Recovery.Apply(node);
         if (!shellOnly && state.HasCommitted && node.Read is { Rejection: NodeRejection.Disabled, RuntimeId: { } id } &&
             state.HasTarget(id))
             state.CheckDisabledLater(id);
@@ -226,15 +233,18 @@ public sealed partial class TargetScanner : IDisposable
         var skipped = node.Attempt >= NodeRetryPolicy.MaximumAttempts;
         if (skipped) Interlocked.Increment(ref nodeSkips);
         Report(new(DateTimeOffset.UtcNow, $"0x{state.Root.Handle:X}", state.Root.Scope.ToString(), node.Attempt,
-            kind, "node", node.Phase, state.Recovery.TargetCount,
+            kind, "node", node.Phase, job.Recovery.TargetCount,
             state.Published?.Visited ?? 0, state.Published?.PendingDepth ?? 0, skipped, node.ErrorType, node.Key));
     }
 
     private void DrainNodes()
     {
         while (nodeEvents.TryDequeue(out var message))
-            if (message.Node is { } node && states.TryGetValue((nint)message.Handle, out var state) && message.Cycle == state.Cycle)
-                ApplyNode(state, node);
+        {
+            if (message.Node is not { } node || !states.TryGetValue((nint)message.Handle, out var state)) continue;
+            foreach (var job in state.Jobs)
+                if (job.Cycle == message.Cycle) { ApplyNode(state, job, node); break; }
+        }
     }
 
     private void ClearScanState()
@@ -311,8 +321,8 @@ public sealed partial class TargetScanner : IDisposable
                     if (changed || states.Count == 0 || shellOnly && ScanPolicy.ShouldRefreshShell(reasons))
                         SynchronizeRoots(Roots(foreground, attention), foreground);
                     if (DrainChanges(foreground)) Publish(foreground);
-                    if (shellOnly || reasons != ScanRefreshReason.None) ApplyRefresh(reasons, now);
-                    if (shellOnly && (reasons & ScanRefreshReason.TaskbarLayout) != 0) Publish(foreground);
+                    if (shellOnly || reasons != ScanRefreshReason.None) ApplyRefresh(reasons, now, foreground);
+                    if ((reasons & (ScanRefreshReason.ContextChanged | ScanRefreshReason.TaskbarLayout)) != 0) Publish(foreground);
                     if (!shellOnly && !Cancelled) PumpFocus(foreground, now, ref attention);
                     foreach (var state in states.Values)
                     {
@@ -348,11 +358,10 @@ public sealed partial class TargetScanner : IDisposable
                     publishedPending = -1;
                     Volatile.Write(ref ownSnapshot, ownSnapshot with { Status = L.Format("ScanSchedulerError", ex.GetType().Name) }); PublishCombined();
                 }
-                var pending = states.Values.Any(state => state.Active || state.Dirty || state.DirtySubtrees.Count > 0 ||
+                var pending = states.Values.Any(state => state.Active || state.Dirty ||
                     (!shellOnly || state.Layout is not null && state.HasCommitted) && state.WatchAttempts < 2 && !WatchActive(state)) || focusPending;
                 // Advance a cold root promptly until it has usable controls.
-                var cold = pending && states.Values.Any(r => r.Active && !r.HasCommitted &&
-                    r.RetryAt <= Environment.TickCount64 && r.Published?.Targets.Length is null or 0);
+                var cold = pending && states.Values.Any(r => r.Active && r.Jobs.Any(j => j.RetryAt <= Environment.TickCount64) && r.Published?.Targets.Length is null or 0);
                 var wait = cold ? 4 : pending ? 20 : shellOnly ? int.MaxValue : 100;
                 var timestamp = Environment.TickCount64;
                 var gateWait = refresh.WaitMs(timestamp);
@@ -380,7 +389,13 @@ public sealed partial class TargetScanner : IDisposable
                     catch (Exception ex) when (ex is UiaNoResponseException or UiaRemoteException) { client.Stop(); }
         }
         foreach (var root in roots)
-            if (!states.TryGetValue(root.Handle, out var state) || state.Root != root) states[root.Handle] = new(root);
+        {
+            if (states.TryGetValue(root.Handle, out var state) && state.Root == root) continue;
+            states[root.Handle] = new(root)
+            {
+                ExplorerTab = test == null && ExplorerTabs.AppliesTo(root) ? ExplorerTabs.Active(root.Handle) : null
+            };
+        }
     }
 
     public static Target[] InspectWindow(nint handle)
