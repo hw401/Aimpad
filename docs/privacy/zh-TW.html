@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Aimpad 在你的電腦上離線運作。 Aimpad 不需要註冊，不會主動連上網路，也不包含廣告或使用情況分析。開發者 Mooochi 不會透過本應用程式蒐集、上傳、分享或出售你的個人資料。">
+  <title>Aimpad · 隱私權政策</title>
+  <link rel="icon" href="aimpad.png">
+  <link rel="stylesheet" href="style.css">
+  <link rel="alternate" hreflang="zh-CN" href="index.html">
+  <link rel="alternate" hreflang="zh-TW" href="zh-TW.html">
+  <link rel="alternate" hreflang="en-US" href="en-US.html">
+  <link rel="alternate" hreflang="ja-JP" href="ja-JP.html">
+  <link rel="alternate" hreflang="ko-KR" href="ko-KR.html">
+</head>
+<body>
+  <header>
+    <div class="brand"><img src="aimpad.png" alt="" width="36" height="36">Aimpad</div>
+    <nav aria-label="語言">
+      <a lang="zh-CN" hreflang="zh-CN" href="index.html">简体中文</a>
+      <a lang="zh-TW" hreflang="zh-TW" href="zh-TW.html" aria-current="page">繁體中文</a>
+      <a lang="en-US" hreflang="en-US" href="en-US.html">English</a>
+      <a lang="ja-JP" hreflang="ja-JP" href="ja-JP.html">日本語</a>
+      <a lang="ko-KR" hreflang="ko-KR" href="ko-KR.html">한국어</a>
+    </nav>
+  </header>
+  <main>
+    <h1>隱私權政策</h1>
+    <p class="meta">Aimpad 1.0 · Windows <span> / </span> 更新日期 <time datetime="2026-12-20">2026 年 12 月 20 日</time></p>
+    <div class="summary">
+      <p><strong>Aimpad 在你的電腦上離線運作。</strong></p>
+      <p>Aimpad 不需要註冊，不會主動連上網路，也不包含廣告或使用情況分析。開發者 Mooochi 不會透過本應用程式蒐集、上傳、分享或出售你的個人資料。</p>
+    </div>
+    <section>
+      <h2>執行時會讀取哪些資料？</h2>
+      <p><strong>手把、鍵盤與滑鼠。</strong> Aimpad 將手把操作轉換為滑鼠或鍵盤指令，傳送給目前的應用程式。偵測到鍵盤或滑鼠活動後，便會暫停手把對應功能。Aimpad 不會儲存按鍵紀錄或輸入歷程。</p>
+      <p><strong>視窗與控制項。</strong> 為了讓游標吸附到按鈕等目標，Aimpad 透過 Windows 協助工具介面，在本機記憶體中處理桌面、工作列與目前視窗的控制項名稱、類型、位置與焦點狀態。控制項名稱可能含有個人資料。啟用文字輸入轉盤後，程式也會判斷焦點是否在可編輯的區域。</p>
+      <p><strong>應用程式篩選。</strong> 為了在指定程式或遊戲中暫停對應功能，Aimpad 會讀取前景處理程序名稱與程式路徑。自動辨識遊戲時，也會檢查本機登錄、Steam 收藏庫設定與遊戲目錄。</p>
+    </section>
+    <section>
+      <h2>哪些檔案會留在電腦上？</h2>
+      <p>檔案通常儲存在 <code>%LOCALAPPDATA%\Aimpad</code>，由 Windows 帳戶權限保護。Windows 可能會將商店版的檔案重新導向應用程式套件的本機目錄。</p>
+      <p><strong>設定。</strong> <code>settings.json</code> 儲存偏好設定、按鍵配置、篩選規則和遊戲目錄快取。若尚無設定，程式可能會從 <code>%LOCALAPPDATA%\MagicJoystick\settings.json</code> 匯入舊版設定。</p>
+      <p><strong>錯誤記錄。</strong> 發生錯誤時，程式可能會寫入 <code>scan-failures.jsonl</code>、<code>startup-error.log</code> 或 <code>fatal-error.log</code>，供本機疑難排解。內容可能包含時間、錯誤詳細資料、呼叫堆疊或含有使用者名稱的路徑，不會自動上傳。掃描記錄輪替時僅保留一份 <code>.previous</code> 備份。</p>
+    </section>
+    <section>
+      <h2>如何管理或刪除資料？</h2>
+      <p>你可以修改按鍵配置、移除篩選規則、關閉遊戲自動辨識或文字輸入轉盤。從系統匣結束 Aimpad 即可停止處理輸入，暫存資料也會隨之釋放。</p>
+      <p>本機檔案會保留到被覆寫或刪除。結束程式後即可檢視及刪除記錄。刪除設定檔會重設設定，如需避免下次啟動時再次匯入舊設定，請一併移走舊版設定檔。</p>
+    </section>
+    <section>
+      <h2>Windows 與其他服務</h2>
+      <p>手把快速鍵 <kbd>Win + H</kbd> 會叫用 Windows 語音輸入。Aimpad 不會錄音，Windows 可能會連上網路處理語音。語音輸入、輸入法、接收操作的程式及 Microsoft Store 各自依其隱私權政策處理資料。</p>
+    </section>
+    <section>
+      <h2>政策更新與聯絡方式</h2>
+      <p>若資料處理方式變更，Mooochi 會更新本頁與日期。如有隱私權疑問，可透過專案的 <a href="https://github.com/hw401/Magic-Joystick/issues">GitHub Issues</a> 聯絡我們。該頁面公開可見，請勿張貼個人資料或未移除敏感資訊的記錄。</p>
+    </section>
+  </main>
+  <footer>Aimpad · Mooochi</footer>
+</body>
+</html>

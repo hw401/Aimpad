@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en-US">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Aimpad works offline on your PC. Aimpad requires no account, makes no network requests of its own and contains no ads or usage analytics. Mooochi, the developer, does not collect, upload, share or sell personal information through Aimpad.">
+  <title>Aimpad · Privacy policy</title>
+  <link rel="icon" href="aimpad.png">
+  <link rel="stylesheet" href="style.css">
+  <link rel="alternate" hreflang="zh-CN" href="index.html">
+  <link rel="alternate" hreflang="zh-TW" href="zh-TW.html">
+  <link rel="alternate" hreflang="en-US" href="en-US.html">
+  <link rel="alternate" hreflang="ja-JP" href="ja-JP.html">
+  <link rel="alternate" hreflang="ko-KR" href="ko-KR.html">
+</head>
+<body>
+  <header>
+    <div class="brand"><img src="aimpad.png" alt="" width="36" height="36">Aimpad</div>
+    <nav aria-label="Language">
+      <a lang="zh-CN" hreflang="zh-CN" href="index.html">简体中文</a>
+      <a lang="zh-TW" hreflang="zh-TW" href="zh-TW.html">繁體中文</a>
+      <a lang="en-US" hreflang="en-US" href="en-US.html" aria-current="page">English</a>
+      <a lang="ja-JP" hreflang="ja-JP" href="ja-JP.html">日本語</a>
+      <a lang="ko-KR" hreflang="ko-KR" href="ko-KR.html">한국어</a>
+    </nav>
+  </header>
+  <main>
+    <h1>Privacy policy</h1>
+    <p class="meta">Aimpad 1.0 · Windows <span> / </span> Last updated <time datetime="2026-12-20">December 20, 2026</time></p>
+    <div class="summary">
+      <p><strong>Aimpad works offline on your PC.</strong></p>
+      <p>Aimpad requires no account, makes no network requests of its own and contains no ads or usage analytics. Mooochi, the developer, does not collect, upload, share or sell personal information through Aimpad.</p>
+    </div>
+    <section>
+      <h2>What does Aimpad read while running?</h2>
+      <p><strong>Controller, keyboard and mouse activity.</strong> Aimpad translates controller inputs into mouse or keyboard actions for the active app. It detects keyboard and mouse activity to pause controller mapping. It keeps no keystroke log or typing history.</p>
+      <p><strong>Windows and controls.</strong> To snap the cursor to buttons and other targets, Aimpad uses Windows accessibility APIs to process control names, types, positions and focus states from the desktop, taskbar and active window in local memory. Names can contain personal information. When the text wheel is enabled, Aimpad also checks whether the focused control is editable.</p>
+      <p><strong>App filters.</strong> Aimpad checks the foreground process name and executable path to pause mapping in selected apps or games. Game folder detection also checks the local registry, Steam library settings and game directories.</p>
+    </section>
+    <section>
+      <h2>Which files stay on your PC?</h2>
+      <p>Files normally reside in <code>%LOCALAPPDATA%\Aimpad</code> under your Windows account permissions. For the Store version, Windows may redirect files to the app package’s local folder.</p>
+      <p><strong>Settings.</strong> <code>settings.json</code> stores preferences, button assignments, filter rules and cached game folder paths. If no settings exist, Aimpad may import them from <code>%LOCALAPPDATA%\MagicJoystick\settings.json</code>.</p>
+      <p><strong>Error logs.</strong> If a failure occurs, Aimpad may write <code>scan-failures.jsonl</code>, <code>startup-error.log</code> or <code>fatal-error.log</code> for local troubleshooting. Logs can include timestamps, error details, stack traces or paths containing your username. They are never uploaded automatically. The scan log keeps one <code>.previous</code> backup when it rotates.</p>
+    </section>
+    <section>
+      <h2>How can you manage or delete data?</h2>
+      <p>You can change button assignments, remove filters and turn off game folder detection or the text wheel. Quitting Aimpad from the system tray stops input processing and releases temporary data from memory.</p>
+      <p>Local files remain until overwritten or deleted. After quitting, you can inspect and delete logs. Delete the settings file to reset preferences. Move any legacy settings file out of its original folder to prevent it from being imported again at startup.</p>
+    </section>
+    <section>
+      <h2>Windows and other services</h2>
+      <p>The controller shortcut for <kbd>Win + H</kbd> opens Windows voice typing. Aimpad does not record audio. Windows may process speech online. Voice typing, input methods, apps receiving your input and the Microsoft Store handle data under their own privacy policies.</p>
+    </section>
+    <section>
+      <h2>Updates and contact</h2>
+      <p>Mooochi will update this page and its date if data practices change. For privacy questions, contact us through the project’s <a href="https://github.com/hw401/Magic-Joystick/issues">GitHub Issues</a>. Posts are public. Please omit personal details and redact sensitive information from any logs before posting.</p>
+    </section>
+  </main>
+  <footer>Aimpad · Mooochi</footer>
+</body>
+</html>

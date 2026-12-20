@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="ja-JP">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Aimpad は PC 上でオフラインで動作します。 Aimpad はアカウント登録が不要で、アプリ自体はネットワーク通信を行いません。広告や利用状況の解析機能もありません。開発者の Mooochi は、本アプリを通じて個人情報を収集、アップロード、共有、販売することはありません。">
+  <title>Aimpad · プライバシーポリシー</title>
+  <link rel="icon" href="aimpad.png">
+  <link rel="stylesheet" href="style.css">
+  <link rel="alternate" hreflang="zh-CN" href="index.html">
+  <link rel="alternate" hreflang="zh-TW" href="zh-TW.html">
+  <link rel="alternate" hreflang="en-US" href="en-US.html">
+  <link rel="alternate" hreflang="ja-JP" href="ja-JP.html">
+  <link rel="alternate" hreflang="ko-KR" href="ko-KR.html">
+</head>
+<body>
+  <header>
+    <div class="brand"><img src="aimpad.png" alt="" width="36" height="36">Aimpad</div>
+    <nav aria-label="言語">
+      <a lang="zh-CN" hreflang="zh-CN" href="index.html">简体中文</a>
+      <a lang="zh-TW" hreflang="zh-TW" href="zh-TW.html">繁體中文</a>
+      <a lang="en-US" hreflang="en-US" href="en-US.html">English</a>
+      <a lang="ja-JP" hreflang="ja-JP" href="ja-JP.html" aria-current="page">日本語</a>
+      <a lang="ko-KR" hreflang="ko-KR" href="ko-KR.html">한국어</a>
+    </nav>
+  </header>
+  <main>
+    <h1>プライバシーポリシー</h1>
+    <p class="meta">Aimpad 1.0 · Windows <span> / </span> 最終更新日 <time datetime="2026-12-20">2026年12月20日</time></p>
+    <div class="summary">
+      <p><strong>Aimpad は PC 上でオフラインで動作します。</strong></p>
+      <p>Aimpad はアカウント登録が不要で、アプリ自体はネットワーク通信を行いません。広告や利用状況の解析機能もありません。開発者の Mooochi は、本アプリを通じて個人情報を収集、アップロード、共有、販売することはありません。</p>
+    </div>
+    <section>
+      <h2>動作中に参照する情報</h2>
+      <p><strong>コントローラー、キーボード、マウス。</strong> Aimpad はコントローラーの操作をマウスやキーボードの入力に変換し、使用中のアプリに送ります。キーボードやマウスの操作を検知すると、変換を一時停止します。キー操作や入力内容の履歴は保存しません。</p>
+      <p><strong>ウィンドウとコントロール。</strong> ボタンなどにカーソルを吸着させるため、Windows のアクセシビリティ API を使い、デスクトップ、タスクバー、アクティブなウィンドウにある項目の名前、種類、位置、フォーカス状態を PC のメモリ上で処理します。項目名に個人情報が含まれる場合があります。文字入力ホイールが有効な場合は、選択中の項目が編集可能かどうかも確認します。</p>
+      <p><strong>アプリのフィルター。</strong> 指定したアプリやゲームで入力変換を一時停止するため、前面のプロセス名と実行ファイルのパスを参照します。ゲームの自動検出時には、PC のレジストリ、Steam ライブラリの設定、ゲームフォルダーも確認します。</p>
+    </section>
+    <section>
+      <h2>PC に保存されるファイル</h2>
+      <p>通常は <code>%LOCALAPPDATA%\Aimpad</code> に保存され、Windows アカウントのアクセス権で保護されます。ストア版では Windows がアプリパッケージのローカルフォルダーに保存先を変更する場合があります。</p>
+      <p><strong>設定。</strong> <code>settings.json</code> には環境設定、ボタンの割り当て、フィルターのルール、ゲームフォルダーのパスのキャッシュが保存されます。設定がない場合、旧版の <code>%LOCALAPPDATA%\MagicJoystick\settings.json</code> から読み込むことがあります。</p>
+      <p><strong>エラーログ。</strong> 問題が発生した場合、原因を端末上で調べるために <code>scan-failures.jsonl</code>、<code>startup-error.log</code> または <code>fatal-error.log</code> を書き込むことがあります。日時、エラーの詳細、スタックトレース、ユーザー名を含むパスなどが記録される場合があります。ログは自動送信されません。スキャンログの切り替え時には、前のファイルを <code>.previous</code> として 1 世代だけ残します。</p>
+    </section>
+    <section>
+      <h2>データの管理と削除</h2>
+      <p>ボタンの割り当て変更、フィルターの削除、ゲームの自動検出や文字入力ホイールの無効化が可能です。通知領域から Aimpad を終了すると、入力処理が停止し、メモリ上の一時データは解放されます。</p>
+      <p>ファイルは上書きまたは削除されるまで PC に残ります。終了後にログを確認、削除できます。設定ファイルを削除すると設定が初期化されます。次回起動時に旧版の設定を再度読み込まないようにするには、旧版の設定ファイルも移動してください。</p>
+    </section>
+    <section>
+      <h2>Windows とその他のサービス</h2>
+      <p>コントローラーから <kbd>Win + H</kbd> を呼び出すと、Windows の音声入力が開きます。Aimpad は録音しません。Windows は音声をオンラインで処理する場合があります。音声入力、入力システム、入力先のアプリ、Microsoft Store には、それぞれのプライバシーポリシーが適用されます。</p>
+    </section>
+    <section>
+      <h2>更新とお問い合わせ</h2>
+      <p>情報の取り扱いに変更があった場合、Mooochi はこのページと更新日を変更します。ご質問はプロジェクトの <a href="https://github.com/hw401/Magic-Joystick/issues">GitHub Issues</a> でお寄せください。投稿は公開されるため、個人情報や機密情報を含むログは掲載しないでください。</p>
+    </section>
+  </main>
+  <footer>Aimpad · Mooochi</footer>
+</body>
+</html>
