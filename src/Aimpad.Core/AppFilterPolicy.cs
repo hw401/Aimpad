@@ -53,10 +53,10 @@ public static class AppFilterPolicy
         return false;
     }
 
+    internal static string EntryKey(string entry) => IsPath(entry) ? NormalizePath(entry) : NormalizeProcessName(entry);
+
     public static bool SameEntry(string left, string right) =>
-        IsPath(left) == IsPath(right) && (IsPath(left)
-            ? NormalizePath(left).Equals(NormalizePath(right), StringComparison.OrdinalIgnoreCase)
-            : NormalizeProcessName(left).Equals(NormalizeProcessName(right), StringComparison.OrdinalIgnoreCase));
+        EntryKey(left).Equals(EntryKey(right), StringComparison.OrdinalIgnoreCase);
 
     public static bool IsUnderAnyFolder(string normalizedExecutablePath, IReadOnlyList<string> folders)
     {

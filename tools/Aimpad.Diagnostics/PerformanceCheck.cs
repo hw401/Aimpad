@@ -13,7 +13,9 @@ internal static class PerformanceCheck
         public void Click(bool right) => throw new InvalidOperationException();
         public void MouseButton(bool right, bool down) => throw new InvalidOperationException();
         public void Scroll(int vertical, int horizontal) => throw new InvalidOperationException();
+        public void NavigateBack() => throw new InvalidOperationException();
         public void TaskView() => throw new InvalidOperationException();
+        public void VoiceTyping() => throw new InvalidOperationException();
     }
 
     internal static int Run()
@@ -22,7 +24,7 @@ internal static class PerformanceCheck
             new($"item-{i}", "Button", new((i % 50) * 40, (i / 50) * 32, 24, 20), 1),
             $"id-{i}", ["root", $"id-{i}"])).ToArray();
         var root = new RootScanSnapshot(Root, entries.Select(e => e.Target).ToArray(), 0, 1, true, entries.Length, 0, 0, 0, 0, 0, 0);
-        var snapshot = new ScanSnapshot([root], 0, 1, "");
+        var snapshot = new ScanSnapshot([root], 1, "");
         var desktop = new Desktop();
         var engine = new InputEngine(desktop, new());
         engine.Tick(default, [], 0, 0);
@@ -36,7 +38,7 @@ internal static class PerformanceCheck
         void Tick(double x)
         {
             now += 8;
-            engine.Tick(new(new(x, 0), default, 0, 0, false, false), query, now, 0.008);
+            engine.Tick(new() { Left = new(x, 0) }, query, now, 0.008);
             nearby.Clear();
         }
         Measure("held stick / tick", 2000, () => Tick(1));

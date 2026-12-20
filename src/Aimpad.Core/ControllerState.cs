@@ -36,8 +36,19 @@ public enum GamepadButtons
 }
 
 public readonly record struct ControllerState(Vec Left, Vec Right, double LeftTrigger, double RightTrigger,
-    bool LeftShoulder, bool RightShoulder, GamepadButtons Buttons = GamepadButtons.None, Vec DPad = default)
+    GamepadButtons Buttons = GamepadButtons.None, Vec DPad = default)
 {
+    internal const double PressThreshold = 0.25;
+    internal const double ReleaseThreshold = 0.12;
+
+    internal static bool PressEdge(double pressure, ref bool held)
+    {
+        if (pressure <= ReleaseThreshold) held = false;
+        if (held || pressure < PressThreshold) return false;
+        held = true;
+        return true;
+    }
+
     public static Vec XInputDPad(ushort buttons)
     {
         const ushort up = 1, down = 2, left = 4, right = 8;
@@ -46,7 +57,7 @@ public readonly record struct ControllerState(Vec Left, Vec Right, double LeftTr
     }
 
     public bool IsNeutral(double deadZone) => Left.Length <= deadZone && Right.Length <= deadZone &&
-        LeftTrigger < 0.12 && RightTrigger < 0.12 && !LeftShoulder && !RightShoulder && Buttons == GamepadButtons.None && DPad == default;
+        LeftTrigger <= ReleaseThreshold && RightTrigger <= ReleaseThreshold && Buttons == GamepadButtons.None && DPad == default;
 
     public bool IsPressed(GamepadButton button) => button switch
     {
@@ -55,10 +66,10 @@ public readonly record struct ControllerState(Vec Left, Vec Right, double LeftTr
         GamepadButton.East => (Buttons & GamepadButtons.East) != 0,
         GamepadButton.West => (Buttons & GamepadButtons.West) != 0,
         GamepadButton.North => (Buttons & GamepadButtons.North) != 0,
-        GamepadButton.LeftTrigger => LeftTrigger >= 0.25,
-        GamepadButton.RightTrigger => RightTrigger >= 0.25,
-        GamepadButton.LeftShoulder => LeftShoulder || (Buttons & GamepadButtons.LeftShoulder) != 0,
-        GamepadButton.RightShoulder => RightShoulder || (Buttons & GamepadButtons.RightShoulder) != 0,
+        GamepadButton.LeftTrigger => LeftTrigger >= PressThreshold,
+        GamepadButton.RightTrigger => RightTrigger >= PressThreshold,
+        GamepadButton.LeftShoulder => (Buttons & GamepadButtons.LeftShoulder) != 0,
+        GamepadButton.RightShoulder => (Buttons & GamepadButtons.RightShoulder) != 0,
         GamepadButton.LeftStickPress => (Buttons & GamepadButtons.LeftStickPress) != 0,
         GamepadButton.RightStickPress => (Buttons & GamepadButtons.RightStickPress) != 0,
         GamepadButton.Back => (Buttons & GamepadButtons.Back) != 0,
@@ -131,8 +142,7 @@ public static class DualSenseReport
         if ((b1 & 0x80) != 0) flags |= GamepadButtons.RightStickPress;
         state = new(new(Stick(report[axis]), Stick(report[axis + 1])),
             new(Stick(report[axis + 2]), Stick(report[axis + 3])),
-            report[triggers] / 255.0, report[triggers + 1] / 255.0,
-            (b1 & 0x01) != 0, (b1 & 0x02) != 0, flags, pad);
+            report[triggers] / 255.0, report[triggers + 1] / 255.0, flags, pad);
         return true;
     }
 }

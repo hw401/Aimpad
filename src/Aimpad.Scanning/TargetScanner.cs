@@ -53,8 +53,8 @@ public sealed partial class TargetScanner : IDisposable
     private int publishedPending = -1;
     private string lastReason = "Startup";
     private ScanFailureDiagnostic? lastFailure;
-    private ScanSnapshot ownSnapshot = new(Array.Empty<RootScanSnapshot>(), 0, 0, L.Get("ScanAppWaiting"));
-    private ScanSnapshot snapshot = new(Array.Empty<RootScanSnapshot>(), 0, 0, L.Get("ScanGenericWaiting"));
+    private ScanSnapshot ownSnapshot = new([], 0, L.Get("ScanAppWaiting"));
+    private ScanSnapshot snapshot = new([], 0, L.Get("ScanGenericWaiting"));
 
     public ScanSnapshot Snapshot => Volatile.Read(ref snapshot);
 
@@ -105,7 +105,7 @@ public sealed partial class TargetScanner : IDisposable
             focusHost = new(false, message =>
             {
                 if (message.Reason == ScanRefreshReason.Focus)
-                { Interlocked.Increment(ref focusEvents); RequestRefresh(ScanRefreshReason.Focus); }
+                { Interlocked.Increment(ref focusVersion); Interlocked.Increment(ref focusEvents); RequestRefresh(ScanRefreshReason.Focus); }
                 else RootChanged((nint)message.Handle, message.Change ?? new UiChangeEvent(message.Reason));
             }, test is not null);
             shellScanner = new(true, beforeScan, test, null, startPaused); shellScanner.published = PublishCombined;
@@ -127,8 +127,11 @@ public sealed partial class TargetScanner : IDisposable
         shellScanner?.SetPaused(paused);
         lock (snapshotLock)
         {
+            // Invalidate the previous editor immediately, even for pause/resume
+            // cycles shorter than one coordinator iteration.
+            Interlocked.Increment(ref focusVersion);
             pauseVersion++;
-            Volatile.Write(ref snapshot, new([], Environment.TickCount64, observedForeground,
+            Volatile.Write(ref snapshot, new([], observedForeground,
                 L.Get(paused ? "ScanPaused" : "ScanGenericWaiting")));
         }
         Signal(paused ? ScanRefreshReason.None : ScanRefreshReason.Startup);
@@ -140,6 +143,7 @@ public sealed partial class TargetScanner : IDisposable
     public void NotifyForegroundWindow(nint foreground)
     {
         if (Interlocked.Exchange(ref observedForeground, foreground) == foreground) return;
+        Interlocked.Increment(ref focusVersion);
         Interlocked.Increment(ref foregroundChanges); RequestRefresh(ScanRefreshReason.Foreground);
     }
 
@@ -249,6 +253,7 @@ public sealed partial class TargetScanner : IDisposable
 
     private void ClearScanState()
     {
+        editor = null;
         CancelFocus();
         host.Stop();
         focusHost?.Stop();
@@ -282,7 +287,7 @@ public sealed partial class TargetScanner : IDisposable
                         foreground = attention = 0;
                         lock (snapshotLock)
                         {
-                            ownSnapshot = new([], Environment.TickCount64, 0, L.Get("ScanGenericWaiting"));
+                            ownSnapshot = new([], 0, L.Get("ScanGenericWaiting"));
                             workerVersion = version;
                         }
                     }

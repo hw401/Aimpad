@@ -125,6 +125,8 @@ public sealed class TutorialSession : IDesktopInput
     void IDesktopInput.Click(bool right) => click = right;
     void IDesktopInput.MouseButton(bool right, bool down) => dropped = !down;
     void IDesktopInput.Scroll(int vertical, int horizontal) { }
+    void IDesktopInput.NavigateBack() { }
     void IDesktopInput.TaskView() { }
+    void IDesktopInput.VoiceTyping() { }
 }
 

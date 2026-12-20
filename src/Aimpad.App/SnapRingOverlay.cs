@@ -45,9 +45,9 @@ internal sealed class SnapRingOverlay : IDisposable
     private readonly Pen ring = new(Color.Transparent);
     private bool visible, disposed;
 
-    internal SnapRingOverlay()
+    internal SnapRingOverlay(string name = "SnapRing")
     {
-        className = "Aimpad.SnapRing." + Environment.ProcessId;
+        className = "Aimpad." + name + "." + Environment.ProcessId;
         instance = GetModuleHandleW(null);
         wndProc = WindowProc;
         var wc = new WndClassEx
@@ -74,15 +74,34 @@ internal sealed class SnapRingOverlay : IDisposable
         var size = DrawBuffer(visual, dpiScale);
         if (size == 0) return;
 
+        Present((int)Math.Round(visual.Position.X) - size / 2, (int)Math.Round(visual.Position.Y) - size / 2, size, size);
+    }
+
+    internal void Draw(int x, int y, int width, int height, Action<Graphics> paint)
+    {
+        if (disposed || hwnd == 0 || !EnsureBuffer(Math.Max(width, height))) return;
+        var g = graphics!;
+        var saved = g.Save();
+        try
+        {
+            g.Clear(Color.Transparent);
+            paint(g);
+            g.Flush();
+        }
+        finally { g.Restore(saved); }
+        Present(x, y, width, height);
+    }
+
+    private void Present(int x, int y, int width, int height)
+    {
         var screenDc = GetDC(0);
         try
         {
             var dstPos = new NativeWindows.Point
             {
-                X = (int)Math.Round(visual.Position.X) - size / 2,
-                Y = (int)Math.Round(visual.Position.Y) - size / 2
+                X = x, Y = y
             };
-            var dstSize = new NativeSize { Width = size, Height = size };
+            var dstSize = new NativeSize { Width = width, Height = height };
             var srcPos = new NativeWindows.Point { X = 0, Y = 0 };
             var blend = new BlendFunction
             {

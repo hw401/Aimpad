@@ -45,19 +45,26 @@ public sealed partial class MainWindow
             resetVersion = frame.ResetVersion;
             tutorial?.Pause();
         }
+        wheelOverlay?.Update(frame.Wheel, frame.Foreground, frame.EditorBounds, frame.DualSense, Root.ActualTheme == ElementTheme.Dark);
+        if (frame.WheelTutorialCompleted && !settings.WheelTutorialCompleted)
+        {
+            settings.WheelTutorialCompleted = true;
+            SaveSettings();
+        }
         if (tutorial is not null && !smokeTest && frame.Practicing)
         {
             tutorial.Tick(frame.Connected ? frame.State : default, now, dt);
             return;
         }
-        if (frame.Connected && !frame.Filtered && !smokeTest && taskManagerRestricted && !accessNotified) NotifyInputAccess();
+        if (frame.Connected && !frame.Paused && !smokeTest && taskManagerRestricted && !accessNotified) NotifyInputAccess();
         snapRing?.Update(frame.Visual, frame.Scale);
         if (now - lastUi < 150) return;
         lastUi = now;
         var name = frame.Name;
-        filterMessage = frame.BlockingApp is { } app ? L.Format("FilterStatusActive", app) : null;
-        var action = frame.Filtered ? L.Get("ActionPaused") : frame.Connected ? frame.Action : L.Get("ActionWaiting");
-        var scan = frame.Filtered ? L.Get("ScanPaused") : scanner.Snapshot.Status;
+        filterMessage = frame.BlockingApp is { } app ? L.Format("FilterStatusActive", app) :
+            frame.DesktopActive ? L.Get("DesktopInputActive") : null;
+        var action = frame.Paused ? L.Get("ActionPaused") : frame.Connected ? frame.Action : L.Get("ActionWaiting");
+        var scan = frame.Paused ? L.Get("ScanPaused") : scanner.Snapshot.Status;
         var warning = accessWarning ?? startupError ?? frame.Error ?? saveWarning ?? (startupWarnings.Count > 0 ? string.Join(" ", startupWarnings) : null);
         if (name != lastStatus.Controller) ControllerStatus.Text = name;
         if (action != lastStatus.Action) ActionStatus.Text = action;

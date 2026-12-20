@@ -8,20 +8,14 @@ public sealed class TriggerGesture
     private double started;
     public bool IsDragging => dragging;
 
-    public bool? Update(double pressure, double nowMs, double longPressMs)
+    public TriggerEvent Update(double pressure, double nowMs, double longPressMs, bool startDrag = false)
     {
-        var ev = UpdateWithDrag(pressure, nowMs, longPressMs, false);
-        return ev switch { TriggerEvent.LeftClick => false, TriggerEvent.RightClick => true, _ => null };
-    }
-
-    public TriggerEvent UpdateWithDrag(double pressure, double nowMs, double longPressMs, bool startDrag)
-    {
-        if (!down && pressure >= 0.25) { down = true; fired = false; dragging = false; started = nowMs; }
+        if (!down && pressure >= ControllerState.PressThreshold) { down = true; fired = false; dragging = false; started = nowMs; }
         if (!down) return TriggerEvent.None;
 
         if (dragging)
         {
-            if (pressure <= 0.12)
+            if (pressure <= ControllerState.ReleaseThreshold)
             {
                 down = false;
                 dragging = false;
@@ -30,7 +24,7 @@ public sealed class TriggerGesture
             return TriggerEvent.None;
         }
 
-        if (!fired && startDrag && pressure >= 0.25)
+        if (!fired && startDrag && pressure >= ControllerState.PressThreshold)
         {
             dragging = true;
             fired = true;
@@ -41,10 +35,10 @@ public sealed class TriggerGesture
         if (!fired && nowMs - started >= longPressMs)
         {
             fired = true;
-            if (pressure <= 0.12) down = false;
+            if (pressure <= ControllerState.ReleaseThreshold) down = false;
             return TriggerEvent.RightClick;
         }
-        if (pressure <= 0.12)
+        if (pressure <= ControllerState.ReleaseThreshold)
         {
             down = false;
             if (!fired) return TriggerEvent.LeftClick;

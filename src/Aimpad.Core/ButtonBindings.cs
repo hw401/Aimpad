@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace Aimpad.Core;
 
-public enum BindingAction { LeftClick, RightClick, TaskView, ToggleSnap, ShowWindow }
+public enum BindingAction { LeftClick, RightClick, TaskView, ToggleSnap, ShowWindow, NavigateBack, VoiceTyping }
 
 [JsonConverter(typeof(ButtonBindingsConverter))]
 public sealed class ButtonBindings
@@ -12,10 +12,12 @@ public sealed class ButtonBindings
     private readonly GamepadButton[][] slots =
     [
         [GamepadButton.South, GamepadButton.LeftTrigger, GamepadButton.RightTrigger, GamepadButton.None],
-        [GamepadButton.East, GamepadButton.None, GamepadButton.None, GamepadButton.None],
+        new GamepadButton[SlotCount],
         [GamepadButton.LeftShoulder, GamepadButton.RightShoulder, GamepadButton.None, GamepadButton.None],
         [GamepadButton.North, GamepadButton.None, GamepadButton.None, GamepadButton.None],
-        [GamepadButton.Start, GamepadButton.None, GamepadButton.None, GamepadButton.None]
+        [GamepadButton.Start, GamepadButton.None, GamepadButton.None, GamepadButton.None],
+        [GamepadButton.East, GamepadButton.None, GamepadButton.None, GamepadButton.None],
+        [GamepadButton.Back, GamepadButton.None, GamepadButton.None, GamepadButton.None]
     ];
 
     internal ButtonBindings Copy()
@@ -57,13 +59,16 @@ public sealed class ButtonBindings
         return peak;
     }
 
-    public bool IsPressed(BindingAction action, ControllerState state) => Pressure(action, state) >= 0.25;
+    internal bool PressEdge(BindingAction action, ControllerState state, ref bool held) =>
+        ControllerState.PressEdge(Pressure(action, state), ref held);
 }
 
 // Keep explicit empty slots on disk. Read the old scalar bindings, including both
 // trigger and shoulder fields, into the same four-slot rows as the new format.
 public sealed class ButtonBindingsConverter : JsonConverter<ButtonBindings>
 {
+    internal static bool IsLegacy(JsonElement data) => !data.TryGetProperty(nameof(BindingAction.ShowWindow), out _);
+
     public override ButtonBindings Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
     {
         using var document = JsonDocument.ParseValue(ref reader);
@@ -77,7 +82,7 @@ public sealed class ButtonBindingsConverter : JsonConverter<ButtonBindings>
                 result.TryAssign(action, i, GamepadButton.None);
 
         var missing = new List<(BindingAction Action, int Slot)>();
-        var legacy = !data.TryGetProperty(nameof(BindingAction.ShowWindow), out _);
+        var legacy = IsLegacy(data);
         foreach (var action in actions)
         {
             if (data.TryGetProperty(action.ToString(), out var row) && row.ValueKind == JsonValueKind.Array)
@@ -107,6 +112,15 @@ public sealed class ButtonBindingsConverter : JsonConverter<ButtonBindings>
                 else
                     result.TryAssign(action, i, (GamepadButton)number);
             }
+        }
+        // Only move the old stock right-click row. Preserve custom rows and explicit unbindings.
+        if (!data.TryGetProperty(nameof(BindingAction.NavigateBack), out _) &&
+            data.TryGetProperty(nameof(BindingAction.RightClick), out var oldRight))
+        {
+            if (result[BindingAction.RightClick].SequenceEqual(defaults[BindingAction.NavigateBack]))
+                result.TryAssign(BindingAction.RightClick, 0, GamepadButton.None);
+            else if (!(legacy && oldRight.ValueKind == JsonValueKind.Number && oldRight.TryGetInt32(out var key) && key == 0))
+                missing.RemoveAll(item => item.Action == BindingAction.NavigateBack);
         }
         // User choices win over omitted defaults. In old conflicting saves the
         // first explicit assignment wins, so one press can never run two actions.

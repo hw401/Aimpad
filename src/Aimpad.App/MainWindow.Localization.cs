@@ -12,10 +12,11 @@ public sealed partial class MainWindow
 
         OverviewItem.Content = L.Get("NavOverview");
         SettingsItem.Content = L.Get("NavSettings");
+        InputSettingsItem.Content = L.Get("NavInputSettings");
         BindingsItem.Content = L.Get("NavBindings");
         AppFiltersItem.Content = L.Get("NavAppFilters");
         AppSettingsItem.Content = L.Get("NavAppSettings");
-        UpdatePageTitle((Navigation.SelectedItem as NavigationViewItem)?.Tag as string);
+        PageTitle.Text = (Navigation.SelectedItem as NavigationViewItem)?.Content?.ToString() ?? L.Get("NavOverview");
 
         ControllerStatus.Text = L.Get("ControllerWaitingShort");
         ActionStatus.Text = L.Get("ActionWaiting");
@@ -28,12 +29,13 @@ public sealed partial class MainWindow
         GuideRightStickText.Text = L.Get("GuideRightStick");
         GuideRightStickDescText.Text = L.Get("GuideRightStickDesc");
         GuideConfirmDescText.Text = L.Get("GuideConfirmDesc");
-        GuideRightClickDescText.Text = L.Get("GuideRightClickDesc");
+        GuideBackDescText.Text = L.Get("GuideBackDesc");
         GuideDragText.Text = L.Get("GuideDrag");
         GuideDragDescText.Text = L.Get("GuideDragDesc");
         GuideTaskViewDescText.Text = L.Get("GuideTaskViewDesc");
         GuideSnapDescText.Text = L.Get("GuideSnapDesc");
         GuideShowWindowDescText.Text = L.Get("GuideShowWindowDesc");
+        GuideVoiceTypingDescText.Text = L.Get("GuideVoiceTypingDesc");
         GuideDPadText.Text = L.Get("GuideDPad");
         GuideDPadDescText.Text = L.Get("GuideDPadDesc");
         GuideTrayText.Text = L.Get("GuideTray");
@@ -89,6 +91,10 @@ public sealed partial class MainWindow
         RepeatText.Text = L.Get("RepeatMs");
         AutomationProperties.SetName(RepeatSlider, L.Get("RepeatMs"));
 
+        WheelEnabledTitleText.Text = L.Get("WheelEnabledTitle");
+        WheelEnabledDescText.Text = L.Get("WheelEnabledDesc");
+        AutomationProperties.SetName(WheelEnabledSwitch, L.Get("WheelEnabledTitle"));
+
         BindingsHintText.Text = L.Get("BindingsHint");
         ResetBindingsButton.Content = L.Get("ResetDefaults");
         PopulateButtonChoices();
@@ -119,17 +125,5 @@ public sealed partial class MainWindow
 
         tutorial?.ApplyLocalization();
         lastStatus = default;
-    }
-
-    private void UpdatePageTitle(string? page)
-    {
-        PageTitle.Text = page switch
-        {
-            "Settings" => L.Get("NavSettings"),
-            "Bindings" => L.Get("NavBindings"),
-            "AppFilters" => L.Get("NavAppFilters"),
-            "AppSettings" => L.Get("NavAppSettings"),
-            _ => L.Get("NavOverview")
-        };
     }
 }

@@ -38,6 +38,7 @@ public sealed partial class MainWindow : Window
     private readonly List<string> startupWarnings = new();
     private Controllers? controllers;
     private SnapRingOverlay? snapRing;
+    private WheelOverlay? wheelOverlay;
     private Forms.NotifyIcon? tray;
     private readonly Forms.ContextMenuStrip trayMenu = new();
     private Forms.ToolStripMenuItem? trayOpenItem, trayAdminItem, trayExitItem;
@@ -145,6 +146,7 @@ public sealed partial class MainWindow : Window
         if (!smokeTest)
         {
             snapRing = new SnapRingOverlay();
+            wheelOverlay = new WheelOverlay();
             if (File.Exists(iconPath))
             {
                 try { trayIcon = new System.Drawing.Icon(iconPath); }
@@ -167,8 +169,8 @@ public sealed partial class MainWindow : Window
         DispatcherQueueHandler present = PresentInput;
         runtime = new InputRuntime(scanner, controllers, settings, handle, smokeTest,
             window => (FilterMode(window, out var name), name), FindFilteredFullscreen,
-            () => dispatcher.TryEnqueue(() => { if (!closed) model.SnapEnabled = !model.SnapEnabled; }),
-            () => dispatcher.TryEnqueue(() => { if (!closed) { RestoreWindow(); Native.SetForegroundWindow(handle); } }),
+            enabled => dispatcher.TryEnqueue(() => { if (!closed) model.SnapEnabled = enabled; }),
+            () => dispatcher.TryEnqueue(ShowFromController),
             () => dispatcher.TryEnqueue(present));
         timer.Start();
     }
@@ -221,9 +223,9 @@ public sealed partial class MainWindow : Window
         Close();
     }
 
-    private void HandleWindowShortcut(WindowShortcut shortcut, ControllerState state, ReadOnlySpan<GamepadButton> buttons, bool filtered)
+    private void ShowFromController()
     {
-        if (!shortcut.ShouldOpen(state, buttons, filtered)) return;
+        if (closed) return;
         RestoreWindow();
         Native.SetForegroundWindow(handle);
     }
@@ -241,10 +243,11 @@ public sealed partial class MainWindow : Window
         var page = item.Tag as string;
         OverviewPanel.Visibility = page == "Overview" ? Visibility.Visible : Visibility.Collapsed;
         SettingsPanel.Visibility = page == "Settings" ? Visibility.Visible : Visibility.Collapsed;
+        InputSettingsPanel.Visibility = page == "InputSettings" ? Visibility.Visible : Visibility.Collapsed;
         BindingsPanel.Visibility = page == "Bindings" ? Visibility.Visible : Visibility.Collapsed;
         AppFiltersPanel.Visibility = page == "AppFilters" ? Visibility.Visible : Visibility.Collapsed;
         AppSettingsPanel.Visibility = page == "AppSettings" ? Visibility.Visible : Visibility.Collapsed;
-        UpdatePageTitle(page);
+        PageTitle.Text = item.Content?.ToString() ?? "";
         PageScroll.ChangeView(null, 0, null, true);
         scanner.RequestRefresh(ScanRefreshReason.ContextChanged);
     }
@@ -263,8 +266,12 @@ public sealed partial class MainWindow : Window
             ApplyLocalization();
         }
         if (property == nameof(SettingsViewModel.SnapEnabled)) UpdateSnapStatus();
-        var reset = property == nameof(SettingsViewModel.ControllerIndex) || property == nameof(Settings.Bindings);
-        if (property == nameof(Settings.Bindings)) RefreshBindingChoices();
+        var reset = property is nameof(SettingsViewModel.ControllerIndex) or nameof(Settings.Bindings);
+        if (property == nameof(Settings.Bindings))
+        {
+            RefreshBindingChoices();
+            UpdateGuideLabels();
+        }
         var refilter = property is nameof(SettingsViewModel.AutoDetectGameFolders) or "AppFilters";
         if (refilter)
         {
@@ -276,7 +283,6 @@ public sealed partial class MainWindow : Window
                 settings.DetectedGameFolders is null) RefreshGameFolders();
         }
         runtime?.Configure(settings, reset, refilter);
-        UpdateGuideLabels();
         if (!ready || smokeTest) return;
         SaveStatus.Text = L.Get("SaveStatusSaving");
         saveTimer.Stop(); saveTimer.Start();
@@ -306,6 +312,6 @@ public sealed partial class MainWindow : Window
         tray?.Dispose();
         trayMenu.Dispose();
         trayIcon?.Dispose();
-        controllers?.Dispose(); snapRing?.Dispose(); messages.Dispose(); scanner.Dispose();
+        controllers?.Dispose(); snapRing?.Dispose(); wheelOverlay?.Dispose(); messages.Dispose(); scanner.Dispose();
     }
 }

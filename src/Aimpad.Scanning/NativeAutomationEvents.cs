@@ -35,12 +35,8 @@ public sealed class AutomationEventSink : IStructureEventSink, IPropertyEventSin
     public const int RuntimeIdPropertyId = 30000;
     public const int BoundingRectanglePropertyId = 30001;
     public const int NamePropertyId = 30005;
-    public const int IsKeyboardFocusablePropertyId = 30009;
     public const int IsEnabledPropertyId = 30010;
     public const int IsOffscreenPropertyId = 30022;
-    public const int HorizontalScrollPercentPropertyId = 30053;
-    public const int VerticalScrollPercentPropertyId = 30055;
-    public const int ExpandCollapseStatePropertyId = 30070;
 
     private static readonly string[] OwnStatusPrefixes = BuildOwnStatusPrefixes();
 
@@ -119,13 +115,11 @@ public sealed class AutomationEventSink : IStructureEventSink, IPropertyEventSin
 public sealed class NativeAutomationEvents : IDisposable
 {
     private nint client;
-    private readonly bool comInitialized;
 
     public NativeAutomationEvents()
     {
         var initialized = CoInitializeEx(0, 0);
         if (initialized < 0) Marshal.ThrowExceptionForHR(initialized);
-        comInitialized = true;
         var clsid = new Guid("ff48dba4-60ef-4201-aa87-54103eef594e");
         var iid = new Guid("30cbe57d-d9d0-452a-ab13-7ac5ac4825ee");
         var result = CoCreateInstance(ref clsid, 0, 1, ref iid, out client);
@@ -167,7 +161,6 @@ public sealed class NativeAutomationEvents : IDisposable
     public void AddProperty(nint element, nint sink, int[] properties, nint cacheRequest = 0) => Check(Method<AddPropertyCall>(34)(client, element, 7, cacheRequest, sink, properties, properties.Length));
     public void RemoveProperty(nint element, nint sink) => Check(Method<RemoveRootCall>(36)(client, element, sink));
     public void AddFocus(nint sink) => Check(Method<AddFocusCall>(39)(client, 0, sink));
-    public void RemoveFocus(nint sink) => Check(Method<RemoveFocusCall>(40)(client, sink));
     public void AddEvent(nint element, nint sink, int id, nint cacheRequest = 0) => Check(Method<AddEventCall>(32)(client, id, element, 7, cacheRequest, sink));
     public void RemoveEvent(nint element, nint sink, int id) => Check(Method<RemoveEventCall>(33)(client, id, element, sink));
 
@@ -243,7 +236,7 @@ public sealed class NativeAutomationEvents : IDisposable
     {
         if (client == 0) return;
         Marshal.Release(client); client = 0;
-        if (comInitialized) CoUninitialize();
+        CoUninitialize();
     }
 
     [StructLayout(LayoutKind.Sequential)] private struct NativeRect { public int Left, Top, Right, Bottom; }
@@ -254,7 +247,6 @@ public sealed class NativeAutomationEvents : IDisposable
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int RemoveRootCall(nint self, nint element, nint sink);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int AddPropertyCall(nint self, nint element, int scope, nint cache, nint sink, [In, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 6)] int[] properties, int count);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int AddFocusCall(nint self, nint cache, nint sink);
-    [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int RemoveFocusCall(nint self, nint sink);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int AddEventCall(nint self, int id, nint element, int scope, nint cache, nint sink);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int RemoveEventCall(nint self, int id, nint element, nint sink);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int GetCachedPropertyCall(nint self, int propertyId, [MarshalAs(UnmanagedType.Struct)] out object? value);

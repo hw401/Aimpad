@@ -85,7 +85,10 @@ internal static class Program
                     case "focus":
                         Progress("FocusedElement");
                         if (fixture && request.TestBehavior == "slow-focus") Thread.Sleep(1800);
-                        response = response with { Attention = fixture ? request.Handle : ScanRoots.FindFocusedAttentionWindow((nint)request.Foreground) };
+                        string? editor = null;
+                        Box? editorBounds = null;
+                        var attention = fixture ? request.Handle : ScanRoots.FindFocusedAttentionWindow((nint)request.Foreground, out editor, out editorBounds);
+                        response = response with { Attention = attention, EditorId = editor, EditorBounds = editorBounds is { } eb ? WireBox.From(eb) : null };
                         break;
                     case "watch":
                         response = response with { EventsSubscribed = Watch(request) };

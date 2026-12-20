@@ -41,7 +41,7 @@ internal static class ScannerIsolationCheck
                 .All(root => beforeRoots.TryGetValue(root.Root.Handle, out var updated) && updated == root.Updated);
         var appKeptRefreshing = after.AppScanPasses > before.AppScanPasses;
         var separateThreads = after.AppWorkerThreadId != 0 && after.ShellWorkerThreadId != 0 && after.AppWorkerThreadId != after.ShellWorkerThreadId;
-        var shellCacheStillUsable = scanner.Snapshot.UsableTargets(NativeWindows.GetForegroundWindow(), Environment.TickCount64)
+        var shellCacheStillUsable = scanner.Snapshot.UsableTargets(NativeWindows.GetForegroundWindow())
             .Any(target => scanner.Snapshot.Roots.Any(root => ScanPolicy.IsShellScope(root.Root.Scope) && root.Targets.Contains(target)));
         var desktopFocusRecognized = scanner.Snapshot.Roots.Any(root => root.Root.Scope == ScanScope.Desktop && ScanRoots.DesktopHasFocus(root.Root.HitWindow));
         var taskbarFocusExcludesDesktop = scanner.Snapshot.Roots.Any(root => root.Root.Scope == ScanScope.Taskbar && !ScanRoots.DesktopHasFocus(root.Root.HitWindow));

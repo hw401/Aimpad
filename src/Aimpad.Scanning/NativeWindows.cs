@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using Aimpad.Core;
+using Microsoft.Win32.SafeHandles;
 
 namespace Aimpad.Scanning;
 
@@ -18,10 +19,14 @@ public static class NativeWindows
     [StructLayout(LayoutKind.Sequential)]
     private struct Rect { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")] private static extern bool GetWindowRect(nint window, out Rect rect);
+    public static Box? WindowBounds(nint handle) =>
+        GetWindowRect(handle, out var r) && r.Right > r.Left && r.Bottom > r.Top
+            ? new(r.Left, r.Top, (double)r.Right - r.Left, (double)r.Bottom - r.Top) : null;
+
     internal static nint WindowAtCenter(nint handle)
     {
-        if (!GetWindowRect(handle, out var r) || r.Right <= r.Left || r.Bottom <= r.Top) return 0;
-        return WindowFromPoint(new Point { X = (r.Left + r.Right) / 2, Y = (r.Top + r.Bottom) / 2 });
+        if (WindowBounds(handle) is not { } bounds) return 0;
+        return WindowFromPoint(new Point { X = (int)bounds.Center.X, Y = (int)bounds.Center.Y });
     }
     public static bool NearWindow(nint handle, Vec origin, double radius) =>
         GetWindowRect(handle, out var rect) && origin.X >= rect.Left - radius && origin.X <= rect.Right + radius &&
@@ -55,30 +60,27 @@ public static class NativeWindows
 
     private const uint ProcessQueryLimitedInformation = 0x1000;
 
-    [DllImport("kernel32.dll", SetLastError = true)] private static extern nint OpenProcess(uint access, [MarshalAs(UnmanagedType.Bool)] bool inherit, uint pid);
+    public static SafeProcessHandle OpenForQuery(uint pid) => OpenProcess(ProcessQueryLimitedInformation, false, pid);
+
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern SafeProcessHandle OpenProcess(uint access, [MarshalAs(UnmanagedType.Bool)] bool inherit, uint pid);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)] private static extern bool QueryFullProcessImageNameW(nint process, uint flags, StringBuilder buffer, ref int size);
-    [DllImport("kernel32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool CloseHandle(nint handle);
+    [return: MarshalAs(UnmanagedType.Bool)] private static extern bool QueryFullProcessImageNameW(SafeProcessHandle process, uint flags, StringBuilder buffer, ref int size);
 
     public static (string? ProcessName, string? ExecutablePath) TryGetProcessInfo(nint window)
     {
         GetWindowThreadProcessId(window, out var pid);
         if (pid == 0) return (null, null);
-        string? exePath = null;
-        var handle = OpenProcess(ProcessQueryLimitedInformation, false, pid);
-        if (handle != 0)
+        using var handle = OpenForQuery(pid);
+        if (!handle.IsInvalid)
         {
-            try
+            var buffer = new StringBuilder(1024);
+            var size = buffer.Capacity;
+            if (QueryFullProcessImageNameW(handle, 0, buffer, ref size) && size > 0)
             {
-                var buffer = new StringBuilder(1024);
-                var size = buffer.Capacity;
-                if (QueryFullProcessImageNameW(handle, 0, buffer, ref size) && size > 0)
-                    exePath = buffer.ToString(0, size);
+                var path = buffer.ToString(0, size);
+                return (Path.GetFileNameWithoutExtension(path), path);
             }
-            finally { CloseHandle(handle); }
         }
-        if (!string.IsNullOrEmpty(exePath))
-            return (Path.GetFileNameWithoutExtension(exePath), exePath);
         try
         {
             using var process = Process.GetProcessById((int)pid);

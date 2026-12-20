@@ -22,9 +22,9 @@ internal static class InputAccess
 
     private static bool? IsElevated(uint pid)
     {
-        const uint queryLimitedInformation = 0x1000, tokenQuery = 8;
+        const uint tokenQuery = 8;
         const int tokenElevation = 20;
-        using var process = OpenProcess(queryLimitedInformation, false, pid);
+        using var process = NativeWindows.OpenForQuery(pid);
         if (process.IsInvalid || !OpenProcessToken(process, tokenQuery, out var token)) return null;
         using (token)
             return GetTokenInformation(token, tokenElevation, out var elevated, sizeof(int), out _) ? elevated != 0 : null;
@@ -53,7 +53,6 @@ internal static class InputAccess
         return Environment.ProcessPath;
     }
 
-    [DllImport("kernel32.dll")] private static extern SafeProcessHandle OpenProcess(uint access, bool inherit, uint pid);
     [DllImport("advapi32.dll")] private static extern bool OpenProcessToken(SafeProcessHandle process, uint access, out SafeAccessTokenHandle token);
     [DllImport("advapi32.dll")] private static extern bool GetTokenInformation(SafeAccessTokenHandle token, int kind, out int value, int length, out int returned);
 }

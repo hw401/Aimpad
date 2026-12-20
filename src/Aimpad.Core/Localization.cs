@@ -12,18 +12,18 @@ public static partial class L
     public const string KoKr = "ko-KR";
 
     public static readonly string[] SupportedLanguages = [ZhCn, ZhTw, EnUs, JaJp, KoKr];
-    public static readonly string[] LanguageOptions = [Auto, ZhCn, ZhTw, EnUs, JaJp, KoKr];
+    public static readonly string[] LanguageOptions = [Auto, .. SupportedLanguages];
 
     private static volatile string currentLanguage = Resolve(Auto);
 
     public static string CurrentLanguage => currentLanguage;
 
     public static bool IsValidPreference(string? value) =>
-        value is Auto or ZhCn or ZhTw or EnUs or JaJp or KoKr;
+        Array.IndexOf(LanguageOptions, value) >= 0;
 
     public static string Resolve(string? preference, CultureInfo? systemCulture = null)
     {
-        if (preference is ZhCn or ZhTw or EnUs or JaJp or KoKr) return preference;
+        if (preference is not null && Array.IndexOf(SupportedLanguages, preference) >= 0) return preference;
         var name = (systemCulture ?? CultureInfo.CurrentUICulture).Name;
         if (name.StartsWith("zh-Hant", StringComparison.OrdinalIgnoreCase) ||
             name.StartsWith("zh-TW", StringComparison.OrdinalIgnoreCase) ||

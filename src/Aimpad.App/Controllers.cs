@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Threading;
 using Aimpad.Core;
 
 namespace Aimpad.App;
@@ -17,18 +18,25 @@ internal sealed class Controllers : IDisposable
     private ControllerState dualState;
     private nint dualDevice;
     private long lastDualReport;
+    private int desktopInput;
     private bool disposed;
+
+    private static Native.RawDevice[] Registrations(nint window)
+    {
+        const uint remove = 1, inputSink = 0x100, notify = 0x2000;
+        Native.RawDevice Device(ushort usage, uint flags) =>
+            new() { Page = 1, Usage = usage, Flags = window == 0 ? remove : flags, Target = window };
+        return [Device(5, inputSink | notify), Device(4, inputSink | notify), Device(2, inputSink), Device(6, inputSink)];
+    }
 
     internal Controllers(nint window)
     {
-        var registrations = new[]
-        {
-            new Native.RawDevice { Page = 1, Usage = 5, Flags = 0x2100, Target = window },
-            new Native.RawDevice { Page = 1, Usage = 4, Flags = 0x2100, Target = window }
-        };
-        if (!Native.RegisterRawInputDevices(registrations, 2, (uint)Marshal.SizeOf<Native.RawDevice>()))
+        var registrations = Registrations(window);
+        if (!Native.RegisterRawInputDevices(registrations, (uint)registrations.Length, (uint)Marshal.SizeOf<Native.RawDevice>()))
             throw new Win32Exception(Marshal.GetLastWin32Error(), L.Get("RawInputRegFailed"));
     }
+
+    internal bool TakeDesktopInput() => Interlocked.Exchange(ref desktopInput, 0) != 0;
 
     internal void DeviceChanged(nint handle, bool removed)
     {
@@ -72,10 +80,17 @@ internal sealed class Controllers : IDisposable
         }
         if (read < HeaderSize + 8 || read > rawBuffer.Length) return;
         var header = MemoryMarshal.Read<Native.RawHeader>(rawBuffer);
+        var data = rawBuffer.AsSpan((int)HeaderSize, (int)(read - HeaderSize));
+        if (header.Type is 0 or 1)
+        {
+            if (DesktopActivity.IsInput(header.Type, data)) Interlocked.Exchange(ref desktopInput, 1);
+            data.Clear();
+            return;
+        }
         if (header.Type != 2 || !IsDualSense(header.Device)) return;
         var now = Environment.TickCount64;
         if (dualDevice != 0 && dualDevice != header.Device && now - lastDualReport < 3000) return;
-        if (!DualSenseReport.TryParseHidPacket(rawBuffer.AsSpan((int)HeaderSize, (int)(read - HeaderSize)), out var state)) return;
+        if (!DualSenseReport.TryParseHidPacket(data, out var state)) return;
         lock (hidGate)
         {
             if (dualDevice != header.Device) dualId = "DualSense:" + header.Device;
@@ -109,7 +124,7 @@ internal sealed class Controllers : IDisposable
                 if ((p.Buttons & 0x0020) != 0) flags |= GamepadButtons.Back;
                 if ((p.Buttons & 0x0010) != 0) flags |= GamepadButtons.Start;
                 state = new(new(Axis(p.LeftX), -Axis(p.LeftY)), new(Axis(p.RightX), -Axis(p.RightY)),
-                    p.LeftTrigger / 255.0, p.RightTrigger / 255.0, (p.Buttons & 0x0100) != 0, (p.Buttons & 0x0200) != 0,
+                    p.LeftTrigger / 255.0, p.RightTrigger / 255.0,
                     flags, ControllerState.XInputDPad(p.Buttons));
                 id = XboxIds[i]; name = L.Format("XboxPlayer", i + 1); return true;
             }
@@ -121,7 +136,7 @@ internal sealed class Controllers : IDisposable
     {
         if (disposed) return;
         disposed = true;
-        var devicesToRemove = new[] { new Native.RawDevice { Page = 1, Usage = 5, Flags = 1 }, new Native.RawDevice { Page = 1, Usage = 4, Flags = 1 } };
-        Native.RegisterRawInputDevices(devicesToRemove, 2, (uint)Marshal.SizeOf<Native.RawDevice>());
+        var devicesToRemove = Registrations(0);
+        Native.RegisterRawInputDevices(devicesToRemove, (uint)devicesToRemove.Length, (uint)Marshal.SizeOf<Native.RawDevice>());
     }
 }

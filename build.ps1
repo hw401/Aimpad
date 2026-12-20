@@ -59,16 +59,12 @@ try {
             if ($app.ExitCode -ne 0) { throw "Smoke test failed. See $publishDir/smoke-test.json." }
             Get-Content (Join-Path $publishDir 'smoke-test.json')
             New-Item -ItemType Directory -Path artifacts/validation -Force | Out-Null
-            Move-Item -LiteralPath (Join-Path $publishDir 'smoke-test.json') -Destination artifacts/validation/smoke-test.json -Force
-            Move-Item -LiteralPath (Join-Path $publishDir 'smoke-test.png') -Destination artifacts/validation/smoke-test.png -Force
-            Move-Item -LiteralPath (Join-Path $publishDir 'smoke-tutorial.png') -Destination artifacts/validation/smoke-tutorial.png -Force
-            Move-Item -LiteralPath (Join-Path $publishDir 'smoke-settings.png') -Destination artifacts/validation/smoke-settings.png -Force
-            Move-Item -LiteralPath (Join-Path $publishDir 'smoke-app-settings.png') -Destination artifacts/validation/smoke-app-settings.png -Force
-            Move-Item -LiteralPath (Join-Path $publishDir 'smoke-help.png') -Destination artifacts/validation/smoke-help.png -Force
-            Move-Item -LiteralPath (Join-Path $publishDir 'smoke-conflict.png') -Destination artifacts/validation/smoke-conflict.png -Force
-            Move-Item -LiteralPath (Join-Path $publishDir 'smoke-filters.png') -Destination artifacts/validation/smoke-filters.png -Force
-            Move-Item -LiteralPath (Join-Path $publishDir 'smoke-trace.log') -Destination artifacts/validation/smoke-trace.log -Force
-            Get-ChildItem -Path $publishDir -Filter 'smoke-*' -File | Move-Item -Destination artifacts/validation -Force
+            foreach ($file in 'test.json', 'test.png', 'tutorial.png', 'settings.png', 'input-settings.png', 'app-settings.png', 'help.png', 'conflict.png', 'filters.png', 'trace.log') {
+                if (-not (Test-Path -LiteralPath (Join-Path $publishDir "smoke-$file") -PathType Leaf)) {
+                    throw "Missing smoke test output: smoke-$file"
+                }
+            }
+            Get-ChildItem -LiteralPath $publishDir -Filter 'smoke-*' -File | Move-Item -Destination artifacts/validation -Force
         }
         Compress-Archive -Path $publishDir -DestinationPath $zipPath -Force
         Write-Host "Ready: $publishDir/Aimpad.exe ($zipPath)"
@@ -104,7 +100,8 @@ try {
         if (-not [string]::IsNullOrWhiteSpace($PackageName)) { $msixArgs += "-p:MsixPackageName=$PackageName" }
         if (-not [string]::IsNullOrWhiteSpace($Publisher)) { $msixArgs += "-p:MsixPublisher=$Publisher" }
         if (-not [string]::IsNullOrWhiteSpace($PublisherDisplayName)) { $msixArgs += "-p:MsixPublisherDisplayName=$PublisherDisplayName" }
-        if (-not [string]::IsNullOrWhiteSpace($CertificatePath)) {
+        $signPackage = -not [string]::IsNullOrWhiteSpace($CertificatePath)
+        if ($signPackage) {
             $resolvedCert = (Resolve-Path -LiteralPath $CertificatePath).Path
             $msixArgs += '-p:AppxPackageSigningEnabled=true'
             $msixArgs += "-p:PackageCertificateKeyFile=$resolvedCert"
@@ -121,7 +118,37 @@ try {
 
         $produced = Get-ChildItem -Path $msixStageDir -Recurse -Filter '*.msix' | Select-Object -First 1
         if ($null -eq $produced) { throw "MSIX package was not found under $msixStageDir." }
+        # Verify the package produced by the SDK, including any manifest overrides.
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $package = [System.IO.Compression.ZipFile]::OpenRead($produced.FullName)
+        try {
+            $reader = [System.IO.StreamReader]::new($package.GetEntry('AppxManifest.xml').Open())
+            try { [xml]$manifest = $reader.ReadToEnd() }
+            finally { $reader.Dispose() }
+            $identity = $manifest.Package.Identity
+            if ($identity.Version -ne $msixVersion -or $identity.ProcessorArchitecture -ne 'x64') {
+                throw "Unexpected package version or architecture: $($identity.Version) $($identity.ProcessorArchitecture)"
+            }
+            [xml]$source = Get-Content -LiteralPath 'src/Aimpad.App/Package.appxmanifest' -Raw
+            if ([string]::IsNullOrWhiteSpace($PackageName)) { $PackageName = $source.Package.Identity.Name }
+            if ([string]::IsNullOrWhiteSpace($Publisher)) { $Publisher = $source.Package.Identity.Publisher }
+            if ([string]::IsNullOrWhiteSpace($PublisherDisplayName)) { $PublisherDisplayName = $source.Package.Properties.PublisherDisplayName }
+            if ($identity.Name -cne $PackageName -or $identity.Publisher -cne $Publisher -or
+                $manifest.Package.Properties.PublisherDisplayName -cne $PublisherDisplayName) {
+                throw 'The packaged Store identity differs from the requested manifest.'
+            }
+            $files = $package.Entries.FullName
+            if (($files -contains 'AppxSignature.p7x') -ne $signPackage) {
+                throw 'MSIX signature does not match the requested signing mode.'
+            }
+            foreach ($file in 'Aimpad.exe', 'Aimpad.dll', 'Aimpad.UiaHost.exe', 'Aimpad.UiaHost.dll', 'Aimpad.Core.dll', 'Aimpad.Scanning.dll', 'coreclr.dll', 'Microsoft.UI.Xaml.dll', 'resources.pri') {
+                if ($files -notcontains $file) { throw "Missing MSIX payload: $file" }
+            }
+        }
+        finally { $package.Dispose() }
         Copy-Item -LiteralPath $produced.FullName -Destination $msixTarget -Force
+        $hash = (Get-FileHash -LiteralPath $msixTarget -Algorithm SHA256).Hash
+        "$hash  $(Split-Path -Leaf $msixTarget)" | Set-Content -LiteralPath "$msixTarget.sha256" -Encoding ASCII
         Write-Host "Ready MSIX: $msixTarget ($([Math]::Round($produced.Length / 1MB, 2)) MB)"
     }
 }

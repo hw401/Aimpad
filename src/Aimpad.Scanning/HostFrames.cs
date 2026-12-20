@@ -116,10 +116,11 @@ public static class HostFrames
         writer.Write(target.Width);
         writer.Write(target.Height);
         writer.Write7BitEncodedInt64(target.Window);
+        writer.Write7BitEncodedInt(target.SliderHeaderHeight);
     }
 
     private static WireTarget ReadTarget(BinaryReader reader) => new(reader.ReadString(), reader.ReadString(),
-        reader.ReadDouble(), reader.ReadDouble(), reader.ReadDouble(), reader.ReadDouble(), reader.Read7BitEncodedInt64());
+        reader.ReadDouble(), reader.ReadDouble(), reader.ReadDouble(), reader.ReadDouble(), reader.Read7BitEncodedInt64(), reader.Read7BitEncodedInt());
 
     private static void WritePath(BinaryWriter writer, string[] path)
     {

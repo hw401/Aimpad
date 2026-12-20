@@ -7,6 +7,312 @@ L.SetLanguage(L.ZhCn);
 var tests = new (string Name, Action Run)[]
 {
     ("交互教程用默认输入并隔离桌面", TutorialTests.Run),
+    ("键鼠接管仅响应按下、移动、滚动，忽略空包和 Aimpad 输出", () =>
+    {
+        var key = new byte[16];
+        True(DesktopActivity.IsInput(1, key));
+        key[2] = 3;
+        True(!DesktopActivity.IsInput(1, key));
+        key[2] = 2;
+        True(DesktopActivity.IsInput(1, key));
+        BitConverter.TryWriteBytes(key.AsSpan(12), DesktopActivity.OutputTag);
+        True(!DesktopActivity.IsInput(1, key));
+        var mouse = new byte[24];
+        True(!DesktopActivity.IsInput(0, mouse));
+        foreach (var flag in new[] { 1, 4, 16, 64, 256, 1024, 2048 })
+        {
+            BitConverter.TryWriteBytes(mouse.AsSpan(4), flag);
+            True(DesktopActivity.IsInput(0, mouse));
+        }
+        BitConverter.TryWriteBytes(mouse.AsSpan(4), 0x2AA);
+        True(!DesktopActivity.IsInput(0, mouse));
+        mouse[12] = 2;
+        True(DesktopActivity.IsInput(0, mouse));
+        mouse[12] = 0;
+        mouse[16] = 1;
+        True(DesktopActivity.IsInput(0, mouse));
+        BitConverter.TryWriteBytes(mouse.AsSpan(20), DesktopActivity.OutputTag);
+        True(!DesktopActivity.IsInput(0, mouse));
+        True(!DesktopActivity.IsInput(2, mouse) && !DesktopActivity.IsInput(0, key) && !DesktopActivity.IsInput(1, []));
+    }),
+    ("键鼠接管后静止、死区漂移和轻碰扳机不唤醒，每类手柄输入均可恢复", () =>
+    {
+        var handoff = new InputHandoff();
+        foreach (var input in new[] { State(lx: -.36), State(ry: .36), State(lt: .25), State(rt: .25),
+            State(lb: true), State(rb: true), State(buttons: GamepadButtons.South), State(buttons: GamepadButtons.Start),
+            State(buttons: GamepadButtons.RightStickPress), new ControllerState { DPad = new(1, 0) } })
+        {
+            handoff.Poll(default, .35, true, false);
+            for (int i = 0; i < 500; i++)
+                handoff.Poll(State(lx: .35, ry: -.3, lt: .2, rt: .24), .35, false, false);
+            True(handoff.DesktopActive);
+            Equal(input, handoff.Poll(input, .35, false, false));
+            True(!handoff.DesktopActive);
+        }
+    }),
+    ("键鼠接管时保持的摇杆、按键和扳机不会误唤醒，也不随新按键重放", () =>
+    {
+        var handoff = new InputHandoff();
+        var held = State(lx: 1, ry: 1, lt: .4, rt: .8, lb: true, buttons: GamepadButtons.South) with { DPad = new(-1, 0) };
+        handoff.Poll(held, .22, true, false);
+        handoff.Poll(held with { LeftTrigger = .15 }, .22, false, false);
+        Equal(default(ControllerState), handoff.Poll(held, .22, false, false));
+        True(handoff.DesktopActive);
+        var fresh = held with { Buttons = held.Buttons | GamepadButtons.North };
+        Equal(State(buttons: GamepadButtons.North), handoff.Poll(fresh, .22, false, false));
+        True(!handoff.DesktopActive);
+        Equal(default(ControllerState), handoff.Poll(held, .22, false, false));
+        handoff.Poll(default, .22, false, false);
+        Equal(held, handoff.Poll(held, .22, false, false));
+    }),
+    ("接管后逐个松开斜向十字键不会唤醒，新增的方向可以单独生效", () =>
+    {
+        var handoff = new InputHandoff();
+        var diagonal = new ControllerState { DPad = new(1, -1) };
+        var right = new ControllerState { DPad = new(1, 0) };
+        handoff.Poll(diagonal, .22, true, false);
+        Equal(default(ControllerState), handoff.Poll(right, .22, false, false));
+        True(handoff.DesktopActive);
+        Equal(new Vec(0, -1), handoff.Poll(diagonal, .22, false, false).DPad);
+        True(!handoff.DesktopActive);
+        Equal(default(ControllerState), handoff.Poll(right, .22, false, false));
+        Equal(new Vec(-1, 0), handoff.Poll(new() { DPad = new(-1, 0) }, .22, false, false).DPad);
+    }),
+    ("连续键鼠活动不会重置尚未松开的扳机", () =>
+    {
+        var handoff = new InputHandoff();
+        handoff.Poll(State(lt: 1), .22, true, false);
+        handoff.Poll(State(lt: .18), .22, true, false);
+        Equal(default(ControllerState), handoff.Poll(State(lt: .3), .22, false, false));
+        True(handoff.DesktopActive);
+        handoff.Poll(State(lt: .12), .22, false, false);
+        True(State(lt: .12).IsNeutral(.22));
+        Equal(State(lt: 1), handoff.Poll(State(lt: 1), .22, false, false));
+    }),
+    ("键鼠接管后连接手柄或仅松开旧按键不恢复，重新按下才恢复", () =>
+    {
+        var handoff = new InputHandoff();
+        var press = State(buttons: GamepadButtons.West);
+        handoff.Poll(default, .22, true, false);
+        handoff.Poll(press, .22, false, true);
+        handoff.Poll(press, .22, false, false);
+        handoff.Poll(default, .22, false, false);
+        True(handoff.DesktopActive);
+        Equal(press, handoff.Poll(press, .22, false, false));
+        True(!handoff.DesktopActive);
+    }),
+    ("扫描和轮盘共用矩形有效性检查，排除无穷大和溢出边界", () =>
+    {
+        True(ScanPolicy.IsValidBounds(new(-2000, -300, 4, 4)));
+        True(!ScanPolicy.IsValidBounds(new(0, 0, 3, 4)));
+        True(!ScanPolicy.IsValidBounds(new(0, double.NegativeInfinity, 40, 4)));
+        True(!new Box(double.MaxValue, 0, double.MaxValue, 100).IsValid);
+        True(!new Box(0, 0, 100, double.NaN).IsValid);
+    }),
+    ("轮盘优先显示在文本框右上角并自动避让屏幕边缘和文本框", () =>
+    {
+        var work = new Box(0, 0, 1920, 1040);
+        const double w = 232, h = 290, gap = 16, margin = 16;
+        // Normal textbox with room on top-right.
+        Equal(new Vec(916, 194), WheelVisual.Place(work, w, h, new Box(600, 500, 300, 36), gap, margin));
+        // Wide bottom-right chat box: clamps X inside screen, stays above without overlapping.
+        Equal(new Vec(1672, 594), WheelVisual.Place(work, w, h, new Box(400, 900, 1460, 80), gap, margin));
+        // Top address bar with room on right: clamps Y inside screen, stays to the right.
+        Equal(new Vec(1416, 16), WheelVisual.Place(work, w, h, new Box(200, 50, 1200, 36), gap, margin));
+        // Top-right search box: right and above would overlap, flips to the left.
+        Equal(new Vec(1352, 16), WheelVisual.Place(work, w, h, new Box(1600, 80, 280, 32), gap, margin));
+        // Full-width top address bar: flips below the right side.
+        Equal(new Vec(1672, 102), WheelVisual.Place(work, w, h, new Box(50, 50, 1820, 36), gap, margin));
+        // Maximized editor: anchors inside the top-right corner with gap.
+        Equal(new Vec(1656, 76), WheelVisual.Place(work, w, h, new Box(0, 60, 1920, 980), gap, margin));
+        // Missing, invalid, or off-screen bounds fall back to right-center.
+        var fallback = new Vec(1672, 375);
+        Equal(fallback, WheelVisual.Place(work, w, h, null, gap, margin));
+        Equal(fallback, WheelVisual.Place(work, w, h, new Box(10, 10, 0, 20), gap, margin));
+        Equal(fallback, WheelVisual.Place(work, w, h, new Box(double.NaN, 10, 100, 20), gap, margin));
+        Equal(fallback, WheelVisual.Place(work, w, h, new Box(-500, 100, 200, 30), gap, margin));
+        // Secondary monitor with negative coordinates.
+        var leftWork = new Box(-1920, -200, 1920, 1080);
+        Equal(new Vec(-884, 144), WheelVisual.Place(leftWork, w, h, new Box(-1200, 450, 300, 36), gap, margin));
+        // Tiny working area narrower than wheel + 2*margin centers without throwing.
+        Equal(new Vec(10, 15), WheelVisual.Place(new Box(0, 0, 252, 320), w, h, new Box(0, 0, 252, 320), gap, margin));
+    }),
+    ("轮盘全部字母只在按下右摇杆时提交，回正不输入", () =>
+    {
+        var settings = new Settings { WheelEnabled = true, WheelTutorialCompleted = true, DeadZone = .35 };
+        var keys = new List<TextKey>();
+        var wheel = new TextWheel(keys.Add);
+        void Tick(ControllerState state = default) => wheel.Route("editor", state, settings);
+        Tick();
+        Tick(new() { Right = new(0, -.35) });
+        Tick();
+        Equal(0, keys.Count);
+        for (var page = 0; page < 5; page++)
+        {
+            Equal(page, wheel.Visual.Page);
+            for (var i = 0; i < 6; i++)
+            {
+                var a = i * Math.Tau / 6;
+                Tick(new() { Right = new(0, 1) });
+                Tick(new() { Right = new(.36 * Math.Sin(a), -.36 * Math.Cos(a)) });
+                Equal(i, wheel.Visual.Sector);
+                Equal(page * 6 + i, keys.Count);
+                Tick(new() { Right = new(.34, 0) });
+                Equal(page * 6 + i, keys.Count);
+                var press = new ControllerState { Right = new(.9 * Math.Sin(a), -.9 * Math.Cos(a)), Buttons = GamepadButtons.RightStickPress };
+                Tick(press); Tick(press);
+                Tick(press with { Buttons = default });
+                Tick();
+                Equal(page * 6 + i + 1, keys.Count);
+            }
+            Tick(new() { Buttons = GamepadButtons.RightShoulder });
+            Tick(new() { Buttons = GamepadButtons.RightShoulder });
+            Tick();
+        }
+        Equal(0, wheel.Visual.Page);
+        Tick(new() { Buttons = GamepadButtons.LeftShoulder });
+        Equal(4, wheel.Visual.Page);
+        Equal("ABCDEFGHIJKLMNOPQRSTUVWXYZ", new string(keys.Take(26).Select(k => (char)k).ToArray()));
+        True(keys.Skip(26).SequenceEqual([TextKey.Space, TextKey.Comma, TextKey.Period, TextKey.Slash]));
+    }),
+    ("输入时左摇杆及十字键每次移动一格，扳机切换候选，三角和 L3 不触发桌面操作", () =>
+    {
+        var keys = new List<TextKey>();
+        var wheel = new TextWheel(keys.Add);
+        var settings = new Settings { WheelEnabled = true, WheelTutorialCompleted = true };
+        var (desktop, engine) = Engine(settings);
+        var clock = 0;
+        void Tick(ControllerState state = default) => engine.Tick(wheel.Route("editor", state, settings), [], clock += 10, .01);
+        engine.SwitchInputMode();
+        Tick(State(lx: 1));
+        True(desktop.Cursor == default);
+        Tick();
+        foreach (var dir in new Vec[] { new(0, -1), new(0, 1), new(-1, 0), new(1, 0) })
+        {
+            for (int i = 0; i < 50; i++) Tick(new() { Left = dir });
+            Tick();
+            for (int i = 0; i < 50; i++) Tick(new() { DPad = dir, Left = new(1, 0) });
+            Tick();
+        }
+        Tick(State(lt: 1)); Tick(State(lt: .18)); Tick(State(lt: .3)); Tick();
+        Tick(State(rt: 1)); Tick();
+        Tick(State(buttons: GamepadButtons.South)); Tick();
+        Tick(State(buttons: GamepadButtons.West)); Tick();
+        Tick(State(lb: true)); Tick();
+        Tick(State(buttons: GamepadButtons.North)); Tick(State(buttons: GamepadButtons.North)); Tick();
+        Tick(State(lx: .7, buttons: GamepadButtons.LeftStickPress)); Tick(State(buttons: GamepadButtons.LeftStickPress)); Tick();
+        True(keys.SequenceEqual([TextKey.Up, TextKey.Up, TextKey.Down, TextKey.Down, TextKey.Left, TextKey.Left,
+            TextKey.Right, TextKey.Right, TextKey.Up, TextKey.Down, TextKey.Space, TextKey.Backspace,
+            TextKey.Shift, TextKey.CapsLock]));
+        True(settings.SnapEnabled && desktop.Cursor == default && desktop.Clicks.Count == 0 && desktop.TaskViews == 0 && desktop.Vertical == 0);
+    }),
+    ("R3 必须有选中项，连续按可重复输入，按住跨页不连发", () =>
+    {
+        var keys = new List<TextKey>();
+        var wheel = new TextWheel(keys.Add);
+        var settings = new Settings { WheelEnabled = true, WheelTutorialCompleted = true };
+        var aim = State(ry: -1);
+        var press = aim with { Buttons = GamepadButtons.RightStickPress };
+        void Tick(ControllerState state = default) => wheel.Route("editor", state, settings);
+        Tick(); Tick(State(buttons: GamepadButtons.RightStickPress)); Tick(press); Tick();
+        True(keys.Count == 0);
+        Tick(aim); Tick(press); Tick(aim); Tick(press);
+        Tick(press with { Buttons = press.Buttons | GamepadButtons.RightShoulder }); Tick(aim); Tick(press); Tick();
+        True(keys.SequenceEqual([(TextKey)'A', (TextKey)'A', (TextKey)'G']));
+    }),
+    ("候选窗临时抢焦点不重置翻页，确认原编辑框后才发送，超时或换框丢弃", () =>
+    {
+        var keys = new List<TextKey>();
+        var wheel = new TextWheel(keys.Add);
+        var settings = new Settings { WheelEnabled = true, WheelTutorialCompleted = true };
+        void Tick(double t, string? id, ControllerState input = default) => wheel.Route(id, input, settings, t);
+        Tick(0, "a"); Tick(10, "a", State(rb: true)); Tick(20, "a");
+        Tick(40, null, State(rt: 1)); Tick(70, null);
+        True(wheel.Visual.Active && wheel.Visual.Page == 1 && keys.Count == 0);
+        Tick(125, "a"); Tick(140, "a");
+        True(keys.SequenceEqual([TextKey.Down]) && wheel.Visual.Page == 1);
+        Tick(170, null, State(buttons: GamepadButtons.South)); Tick(210, "b");
+        True(wheel.Visual.Page == 0 && keys.Count == 1);
+        Tick(230, null, State(buttons: GamepadButtons.West)); Tick(530, null);
+        True(!wheel.Visual.Active);
+        Tick(560, "b"); Tick(590, null, State(lt: 1)); Tick(990, "b");
+        True(keys.Count == 1);
+    }),
+    ("首次教程不输入，切换编辑框、退出、重连取消未提交的字母", () =>
+    {
+        var keys = new List<TextKey>();
+        var wheel = new TextWheel(keys.Add);
+        var settings = new Settings { WheelEnabled = true };
+        var aim = new ControllerState { Right = new(0, -1) };
+        var accept = State(buttons: GamepadButtons.South);
+        var close = State(buttons: GamepadButtons.East);
+        ControllerState Tick(ControllerState input = default, string? id = "a") => wheel.Route(id, input, settings);
+        Tick(accept); Tick(); Tick(aim);
+        True(wheel.Visual.Tutorial && wheel.Visual.Sector == 0);
+        Tick(aim with { Buttons = GamepadButtons.RightStickPress });
+        Tick();
+        Tick(accept); Tick(accept); Tick();
+        True(!wheel.Visual.Tutorial && wheel.TutorialCompleted);
+        Tick(aim); Tick(default, "b"); Tick(aim, "b"); Tick(default, null);
+        Tick(); Tick(aim); wheel.Reset(); Tick(aim); Tick();
+        True(!wheel.Visual.Tutorial);
+        Tick(aim); Tick(close);
+        True(Tick(close).Buttons == GamepadButtons.None && !wheel.Visual.Active);
+        Tick(); True(Tick(accept) == accept); Tick();
+        wheel.ReopenAfterClick(); Tick();
+        True(wheel.Visual.Active && keys.Count == 0);
+    }),
+    ("文字输入轮盘默认关闭，关闭后不激活且关闭时等待按键回中再透传", () =>
+    {
+        var defaults = new Settings();
+        True(!defaults.WheelEnabled);
+        True(!Settings.FromJson("""{"SchemaVersion":5}""").WheelEnabled);
+        var model = new SettingsViewModel(defaults);
+        True(!model.WheelEnabled);
+        string? changed = null;
+        model.SettingChanged += p => changed = p;
+        model.WheelEnabled = true;
+        True(defaults.WheelEnabled && changed == nameof(SettingsViewModel.WheelEnabled));
+        True(Settings.FromJson(JsonSerializer.Serialize(defaults)).WheelEnabled);
+        model.WheelEnabled = false;
+        True(!defaults.WheelEnabled);
+
+        var keys = new List<TextKey>();
+        var wheel = new TextWheel(keys.Add);
+        var press = State(buttons: GamepadButtons.South);
+        Equal(press, wheel.Route("editor", press, defaults));
+        True(!wheel.Visual.Active && keys.Count == 0);
+        wheel.ReopenAfterClick();
+        Equal(press, wheel.Route("editor", press, defaults));
+        True(!wheel.Visual.Active && keys.Count == 0);
+
+        defaults.WheelEnabled = true;
+        wheel.Route("editor", default, defaults);
+        True(wheel.Visual.Active && wheel.Visual.Tutorial);
+        wheel.Route("editor", press, defaults);
+        True(wheel.Visual.Active && !wheel.Visual.Tutorial && wheel.TutorialCompleted);
+        // Disable while South is still held: close immediately and suppress until neutral.
+        defaults.WheelEnabled = false;
+        Equal(default(ControllerState), wheel.Route("editor", press, defaults));
+        True(!wheel.Visual.Active && wheel.TutorialCompleted && keys.Count == 0);
+        Equal(default(ControllerState), wheel.Route("editor", press, defaults));
+        Equal(default(ControllerState), wheel.Route("editor", default, defaults));
+        Equal(press, wheel.Route("editor", press, defaults));
+    }),
+    ("旧默认右键迁移为返回，保留自定义和解绑", () =>
+    {
+        var stock = Settings.FromJson("""{"Bindings":{"RightClick":[2,0,0,0]}}""");
+        Equal(BindingAction.NavigateBack, stock.Bindings.OwnerOf(GamepadButton.East));
+        var custom = Settings.FromJson("""{"Bindings":{"RightClick":[2,3,0,0]}}""");
+        Equal(BindingAction.RightClick, custom.Bindings.OwnerOf(GamepadButton.East));
+        var empty = Settings.FromJson("""{"Bindings":{"RightClick":[0,0,0,0]}}""");
+        True(empty.Bindings.OwnerOf(GamepadButton.East) is null);
+        stock.Bindings.TryAssign(BindingAction.RightClick, 0, GamepadButton.East, true);
+        True(!Settings.FromJson("""{"SchemaVersion":4,"WheelTutorialCompleted":true}""").WheelTutorialCompleted);
+        stock.WheelTutorialCompleted = true;
+        var saved = Settings.FromJson(JsonSerializer.Serialize(stock));
+        True(saved.WheelTutorialCompleted && saved.Bindings.OwnerOf(GamepadButton.East) == BindingAction.RightClick);
+    }),
     ("分段遍历 3000 个兄弟节点全部完成且不重复", () =>
     {
         var root = new TestNode(-1); for (var i = 0; i < 3000; i++) root.Add(new(i));
@@ -236,21 +542,21 @@ var tests = new (string Name, Action Run)[]
     ("死区边缘连续", () => True(new Vec(0.221, 0).WithDeadZone(0.22).Length < 0.002)),
     ("扳机短扣松开只触发一次左键", () =>
     {
-        var g = new TriggerGesture(); Equal(null, g.Update(0.8, 0, 480)); Equal(false, g.Update(0, 100, 480)); Equal(null, g.Update(0, 200, 480));
+        var g = new TriggerGesture(); Equal(TriggerEvent.None, g.Update(0.8, 0, 480)); Equal(TriggerEvent.LeftClick, g.Update(0, 100, 480)); Equal(TriggerEvent.None, g.Update(0, 200, 480));
     }),
     ("长扣达到阈值只触发一次右键且释放不触发左键", () =>
     {
-        var g = new TriggerGesture(); g.Update(1, 0, 480); Equal(true, g.Update(1, 480, 480)); Equal(null, g.Update(1, 900, 480)); Equal(null, g.Update(0, 1000, 480));
+        var g = new TriggerGesture(); g.Update(1, 0, 480); Equal(TriggerEvent.RightClick, g.Update(1, 480, 480)); Equal(TriggerEvent.None, g.Update(1, 900, 480)); Equal(TriggerEvent.None, g.Update(0, 1000, 480));
     }),
     ("长扣释放发生在延迟帧仍然判为右键", () =>
     {
-        var g = new TriggerGesture(); g.Update(1, 0, 480); Equal(true, g.Update(0, 700, 480)); Equal(null, g.Update(0, 800, 480));
+        var g = new TriggerGesture(); g.Update(1, 0, 480); Equal(TriggerEvent.RightClick, g.Update(0, 700, 480)); Equal(TriggerEvent.None, g.Update(0, 800, 480));
     }),
     ("扳机迟滞防止阈值抖动", () =>
     {
-        var g = new TriggerGesture(); g.Update(0.3, 0, 480); Equal(null, g.Update(0.2, 80, 480)); Equal(null, g.Update(0.13, 100, 480)); Equal(false, g.Update(0.1, 110, 480));
+        var g = new TriggerGesture(); g.Update(0.3, 0, 480); Equal(TriggerEvent.None, g.Update(0.2, 80, 480)); Equal(TriggerEvent.None, g.Update(0.13, 100, 480)); Equal(TriggerEvent.LeftClick, g.Update(0.1, 110, 480));
     }),
-    ("重置取消待发点击", () => { var g = new TriggerGesture(); g.Update(1, 0, 480); g.Reset(); Equal(null, g.Update(0, 800, 480)); }),
+    ("重置取消待发点击", () => { var g = new TriggerGesture(); g.Update(1, 0, 480); g.Reset(); Equal(TriggerEvent.None, g.Update(0, 800, 480)); }),
     ("首次启动询问标记与关闭到托盘设置独立保存，旧版默认关闭到托盘", () =>
     {
         var settings = Settings.FromJson("{}");
@@ -430,22 +736,22 @@ var tests = new (string Name, Action Run)[]
     ("USB DualSense 解析轴、扳机、肩键", () =>
     {
         var report = new byte[64]; report[0] = 1; report[1] = 255; report[2] = 0; report[3] = 128; report[4] = 128; report[5] = 255; report[6] = 64; report[9] = 3;
-        True(DualSenseReport.TryParse(report, out var state)); Equal(new Vec(1, -1), state.Left); Equal(default(Vec), state.Right); Near(1, state.LeftTrigger); Near(64 / 255.0, state.RightTrigger); True(state.LeftShoulder && state.RightShoulder);
+        True(DualSenseReport.TryParse(report, out var state)); Equal(new Vec(1, -1), state.Left); Equal(default(Vec), state.Right); Near(1, state.LeftTrigger); Near(64 / 255.0, state.RightTrigger); True(state.IsPressed(GamepadButton.LeftShoulder) && state.IsPressed(GamepadButton.RightShoulder));
     }),
     ("蓝牙增强报告偏移", () =>
     {
         var report = new byte[78]; report[0] = 0x31; report[2] = 128; report[3] = 128; report[4] = 0; report[5] = 255; report[7] = 255; report[10] = 2;
-        True(DualSenseReport.TryParse(report, out var state)); Equal(default(Vec), state.Left); Equal(new Vec(-1, 1), state.Right); Near(1, state.RightTrigger); True(state.RightShoulder && !state.LeftShoulder);
+        True(DualSenseReport.TryParse(report, out var state)); Equal(default(Vec), state.Left); Equal(new Vec(-1, 1), state.Right); Near(1, state.RightTrigger); True(state.IsPressed(GamepadButton.RightShoulder) && !state.IsPressed(GamepadButton.LeftShoulder));
     }),
     ("蓝牙默认短报告与 USB 使用不同布局", () =>
     {
         byte[] report = [1, 128, 128, 128, 128, 8, 1, 0, 255, 0];
-        True(DualSenseReport.TryParse(report, out var state)); Near(1, state.LeftTrigger); Near(0, state.RightTrigger); True(state.LeftShoulder && !state.RightShoulder);
+        True(DualSenseReport.TryParse(report, out var state)); Near(1, state.LeftTrigger); Near(0, state.RightTrigger); True(state.IsPressed(GamepadButton.LeftShoulder) && !state.IsPressed(GamepadButton.RightShoulder));
     }),
     ("填充后的蓝牙短报告", () =>
     {
         var report = new byte[78]; report[0] = 1; report[6] = 2; report[9] = 255;
-        True(DualSenseReport.TryParse(report, out var state)); Near(1, state.RightTrigger); True(state.RightShoulder);
+        True(DualSenseReport.TryParse(report, out var state)); Near(1, state.RightTrigger); True(state.IsPressed(GamepadButton.RightShoulder));
     }),
     ("损坏或未知 HID 报告不解析", () => { True(!DualSenseReport.TryParse([1, 2], out _)); True(!DualSenseReport.TryParse(new byte[64], out _)); var p = new byte[10]; p[0] = 0x31; True(!DualSenseReport.TryParse(p, out _)); }),
     ("启动或重连时持有扳机不点击", () =>
@@ -630,7 +936,7 @@ var tests = new (string Name, Action Run)[]
     }),
     ("未知类型且名称缺失使用 Undefined", () => { Equal("Undefined", NodeRetryPolicy.Label(null, null)); Equal("Undefined", NodeRetryPolicy.Label(" ", "")); }),
     ("控件名称优先且已知类型仍有回退", () => { Equal("确认", NodeRetryPolicy.Label("确认", null)); Equal("Button", NodeRetryPolicy.Label(null, "ControlType.Button")); }),
-    ("未知类型没有模式也先作为可交互候选", () => { True(NodeRetryPolicy.IsActionable(true, false, false, false, false, false, false)); True(!NodeRetryPolicy.IsActionable(false, true, false, true, true, true, true)); }),
+    ("未知类型没有模式也先作为可交互候选", () => { True(ScanPolicy.IsActionable(false, false, false, false, false, false, unknownType: true)); True(!ScanPolicy.IsActionable(true, false, true, true, true, true)); }),
     ("分段遍历提供当前读取与边的稳定路径", () =>
     {
         var root = new TestNode(0); root.Add(new(1)); root.Add(new(2));
@@ -756,8 +1062,8 @@ var tests = new (string Name, Action Run)[]
     {
         var settings = new Settings();
         var model = new SettingsViewModel(settings);
-        var (_, engine) = Engine(settings);
-        engine.SnapToggled += model.NotifySnapEnabledChanged;
+        var (_, engine) = Engine(settings.Copy());
+        engine.SnapToggled += enabled => model.SnapEnabled = enabled;
         var updates = 0;
         var saves = 0;
         model.PropertyChanged += (_, args) => { if (args.PropertyName == nameof(model.SnapEnabled)) updates++; };
@@ -768,12 +1074,31 @@ var tests = new (string Name, Action Run)[]
         model.SnapEnabled = true;
         True(settings.SnapEnabled); Equal(2, updates); Equal(2, saves);
     }),
-    ("默认圈或 B 右键、三角或 Y 切换吸附，按住不重复", () =>
+    ("扳机绑定的操作在按下阈值附近抖动时不会重复触发", () =>
+    {
+        var settings = new Settings();
+        True(settings.Bindings.TryAssign(BindingAction.NavigateBack, 0, GamepadButton.LeftTrigger, true));
+        var (desktop, engine) = Engine(settings);
+        var shortcut = new WindowShortcut(() => false);
+        GamepadButton[] keys = [GamepadButton.RightTrigger];
+        var opened = 0;
+        var now = 0;
+        foreach (var value in new[] { 0, .25, .2, .28, .13, .26, .12, .25 })
+        {
+            var state = State(lt: value, rt: value);
+            engine.Tick(state, [], now += 8, .008);
+            if (shortcut.ShouldOpen(state, keys, false)) opened++;
+        }
+        Equal(2, desktop.Backs);
+        Equal(2, opened);
+    }),
+    ("默认圈或 B 返回、三角或 Y 切换吸附，按住不重复", () =>
     {
         var settings = new Settings();
         var (d, e) = Engine(settings);
         for (var i = 1; i <= 5; i++) e.Tick(State(buttons: GamepadButtons.East), [], i * 8, 0.008);
-        Equal(true, d.Clicks.Single());
+        Equal(1, d.Backs);
+        Equal(0, d.Clicks.Count);
         for (var i = 6; i <= 11; i++) e.Tick(State(buttons: GamepadButtons.North), [], i * 8, 0.008);
         True(!settings.SnapEnabled);
         e.Tick(default, [], 96, 0.008);
@@ -784,7 +1109,7 @@ var tests = new (string Name, Action Run)[]
     {
         var old = Settings.FromJson("""{"ScrollSpeed":9,"Bindings":{"RightClick":0,"ToggleSnap":0}}""");
         Near(13.5, old.ScrollSpeed);
-        Equal(GamepadButton.East, old.Bindings[BindingAction.RightClick][0]);
+        Equal(GamepadButton.East, old.Bindings[BindingAction.NavigateBack][0]);
         Equal(GamepadButton.North, old.Bindings[BindingAction.ToggleSnap][0]);
         Equal(GamepadButton.Start, old.Bindings[BindingAction.ShowWindow][0]);
         var custom = Settings.FromJson("""{"ScrollSpeed":12.5,"Bindings":{"Confirm":2,"TaskView":12,"RightClick":0,"ToggleSnap":3}}""");
@@ -820,7 +1145,8 @@ var tests = new (string Name, Action Run)[]
         True(!Open(start)); True(!Open(default)); True(Open(start)); True(!Open(start)); Equal(2, checks);
         shortcut.Reset(); True(!Open(start));
         var model = new SettingsViewModel(settings);
-        True(model.TryBind(BindingAction.ShowWindow, 0, GamepadButton.Back));
+        True(!model.TryBind(BindingAction.ShowWindow, 0, GamepadButton.Back));
+        True(model.TryBind(BindingAction.ShowWindow, 0, GamepadButton.Back, replace: true));
         True(!Open(default)); True(!Open(start)); True(Open(State(buttons: GamepadButtons.Back)));
         True(model.TryBind(BindingAction.ShowWindow, 0, GamepadButton.None));
         True(!Open(default)); True(!Open(start));
@@ -852,9 +1178,10 @@ var tests = new (string Name, Action Run)[]
         e.Tick(State(buttons: GamepadButtons.North), [], 40, 0.016); True(!settings.SnapEnabled);
         vm.ResetBindings();
         Equal(GamepadButton.South, settings.Bindings[BindingAction.LeftClick][0]);
-        Equal(GamepadButton.East, settings.Bindings[BindingAction.RightClick][0]);
+        Equal(GamepadButton.East, settings.Bindings[BindingAction.NavigateBack][0]);
         Equal(GamepadButton.North, settings.Bindings[BindingAction.ToggleSnap][0]);
         Equal(GamepadButton.Start, settings.Bindings[BindingAction.ShowWindow][0]);
+        Equal(GamepadButton.Back, settings.Bindings[BindingAction.VoiceTyping][0]);
     }),
     ("左键四槽保存与冲突确认，拒绝替换不更改已绑定的两个动作", () =>
     {
@@ -868,11 +1195,11 @@ var tests = new (string Name, Action Run)[]
         True(!vm.TryBind(BindingAction.LeftClick, 3, GamepadButton.East));
         Equal(1, commits);
         Equal(GamepadButton.West, settings.Bindings[BindingAction.LeftClick][3]);
-        Equal(GamepadButton.East, settings.Bindings[BindingAction.RightClick][0]);
+        Equal(GamepadButton.East, settings.Bindings[BindingAction.NavigateBack][0]);
         True(vm.TryBind(BindingAction.LeftClick, 3, GamepadButton.East, replace: true));
         Equal(2, commits);
         var copy = Settings.FromJson(JsonSerializer.Serialize(settings)).Bindings;
-        Equal(GamepadButton.None, copy[BindingAction.RightClick][0]);
+        Equal(GamepadButton.None, copy[BindingAction.NavigateBack][0]);
         True(copy[BindingAction.LeftClick].SequenceEqual([GamepadButton.South, GamepadButton.LeftTrigger,
             GamepadButton.RightTrigger, GamepadButton.East]));
         True(copy.OwnerOf(GamepadButton.West) is null);
@@ -883,6 +1210,7 @@ var tests = new (string Name, Action Run)[]
         True(old[BindingAction.LeftClick].SequenceEqual([GamepadButton.West, GamepadButton.None, GamepadButton.LeftStickPress, GamepadButton.None]));
         Equal(GamepadButton.None, old[BindingAction.TaskView][0]);
         Equal(GamepadButton.Back, old[BindingAction.TaskView][1]);
+        Equal(GamepadButton.None, old[BindingAction.VoiceTyping][0]);
         Equal(GamepadButton.None, old[BindingAction.ShowWindow][0]);
         var bad = Settings.FromJson("""{"Bindings":{"LeftClick":[3,3,null,500,1],"RightClick":[3,2]}}""").Bindings;
         True(bad[BindingAction.LeftClick].SequenceEqual([GamepadButton.West, GamepadButton.None, GamepadButton.None, GamepadButton.None]));
@@ -923,7 +1251,7 @@ var tests = new (string Name, Action Run)[]
     {
         var settings = new Settings();
         var b = settings.Bindings;
-        True(b.TryAssign(BindingAction.ShowWindow, 3, GamepadButton.Back));
+        True(b.TryAssign(BindingAction.ShowWindow, 3, GamepadButton.Back, replace: true));
         True(b.TryAssign(BindingAction.ToggleSnap, 3, GamepadButton.LeftStickPress));
         True(b.TryAssign(BindingAction.RightClick, 3, GamepadButton.RightStickPress));
         True(b.TryAssign(BindingAction.TaskView, 3, GamepadButton.West));
@@ -937,6 +1265,95 @@ var tests = new (string Name, Action Run)[]
         Equal(true, d.Clicks.Single());
         e.Tick(State(buttons: GamepadButtons.West), [], 30, 0.008);
         Equal("任务视图", e.LastAction);
+    }),
+    ("View / Create 默认触发 Windows 语音输入，按住不重复，轮盘激活时也可用且迁移尊重旧绑定", () =>
+    {
+        var settings = new Settings();
+        Equal(GamepadButton.Back, settings.Bindings[BindingAction.VoiceTyping][0]);
+        var (d, e) = Engine(settings);
+        e.Tick(State(buttons: GamepadButtons.Back), [], 10, 0.008);
+        e.Tick(State(buttons: GamepadButtons.Back), [], 20, 0.008);
+        Equal(1, d.VoiceTypings);
+        Equal("语音输入", e.LastAction);
+        e.Tick(default, [], 30, 0.008);
+        e.Tick(State(buttons: GamepadButtons.Back), [], 40, 0.008);
+        Equal(2, d.VoiceTypings);
+        // Dragging ignores VoiceTyping and does not fire on release while still held.
+        e.Tick(default, [], 50, 0.008);
+        e.Tick(State(buttons: GamepadButtons.South), [], 60, 0.008);
+        e.Tick(State(lx: 1, buttons: GamepadButtons.South), [], 70, 0.008);
+        True(e.IsDragging);
+        e.Tick(State(lx: 1, buttons: GamepadButtons.South | GamepadButtons.Back), [], 80, 0.008);
+        e.Tick(State(buttons: GamepadButtons.Back), [], 90, 0.008);
+        Equal(2, d.VoiceTypings);
+
+        // Active text wheel passes Back through when bound to VoiceTyping, but blocks non-shortcut bindings.
+        var wheelSettings = new Settings { WheelEnabled = true, WheelTutorialCompleted = true };
+        var (wd, we) = Engine(wheelSettings);
+        var keys = new List<TextKey>();
+        var wheel = new TextWheel(keys.Add);
+        var clock = 0;
+        void TickWheel(ControllerState s = default) => we.Tick(wheel.Route("editor", s, wheelSettings), [], clock += 10, 0.01);
+        TickWheel();
+        TickWheel(State(buttons: GamepadButtons.Back));
+        TickWheel(State(buttons: GamepadButtons.Back));
+        TickWheel();
+        TickWheel(State(buttons: GamepadButtons.Back));
+        Equal(2, wd.VoiceTypings);
+        Equal(0, keys.Count);
+        True(wheelSettings.Bindings.TryAssign(BindingAction.NavigateBack, 0, GamepadButton.Back, replace: true));
+        TickWheel();
+        TickWheel(State(buttons: GamepadButtons.Back));
+        Equal(2, wd.VoiceTypings);
+        Equal(0, wd.Backs);
+
+        // Migration: missing VoiceTyping gets Back if free, preserves Back if taken, and honors explicit unbinding.
+        var migrated = Settings.FromJson("""{"Bindings":{"ShowWindow":[12,0,0,0]}}""").Bindings;
+        Equal(GamepadButton.Back, migrated[BindingAction.VoiceTyping][0]);
+        var taken = Settings.FromJson("""{"Bindings":{"ShowWindow":[11,0,0,0]}}""").Bindings;
+        Equal(GamepadButton.Back, taken[BindingAction.ShowWindow][0]);
+        Equal(GamepadButton.None, taken[BindingAction.VoiceTyping][0]);
+        var unbound = Settings.FromJson("""{"Bindings":{"VoiceTyping":[0,0,0,0]}}""").Bindings;
+        Equal(GamepadButton.None, unbound[BindingAction.VoiceTyping][0]);
+    }),
+    ("带标题的 WinUI 滑块上下左右吸附均落在轨道内", () =>
+    {
+        foreach (var scale in new[] { 1.0, 1.5, 2.0 })
+        {
+            var bounds = new Box(-600, 100, 350 * scale, 55 * scale);
+            var slider = new Target("s", "Volume", bounds, 1, (int)Math.Ceiling(19 * scale));
+            foreach (var from in new[] { new Vec(-800, 100), new Vec(500, 100), new Vec(-400, 0), new Vec(-400, 500) })
+            {
+                var hit = SnapSelector.LandingPoint(from, slider, [slider], scale);
+                True(bounds.Contains(hit) && Math.Abs(hit.Y - (100 + 39 * scale)) <= 3 * scale);
+            }
+        }
+    }),
+    ("拖动绝对坐标在负原点、多屏和边缘像素上往返无误差", () =>
+    {
+        foreach (var (start, size) in new[] { (0, 1920), (-3840, 5760), (-1080, 2160), (0, 1366), (-9999, 32768) })
+        {
+            for (var i = 0; i < size; i++)
+            {
+                var absolute = PointerCoordinates.Absolute(start + i, start, size);
+                Equal(i, (int)((long)absolute * size / 65536));
+            }
+            Equal(PointerCoordinates.Absolute(start, start, size), PointerCoordinates.Absolute(start - 2, start, size));
+            Equal(PointerCoordinates.Absolute(start + size - 1, start, size), PointerCoordinates.Absolute(start + size, start, size));
+        }
+    }),
+    ("拖动发送按下、连续移动、释放，普通移动不进入拖动通道", () =>
+    {
+        var (desktop, engine) = Engine(new Settings { CursorInertia = false, SnapEnabled = false });
+        engine.Tick(State(lx: 1), [], 10, .01);
+        True(desktop.Cursor.X > 0 && desktop.DragMoves == 0);
+        for (int i = 0; i < 10; i++)
+            engine.Tick(State(lx: 1, buttons: GamepadButtons.South), [], 20 + i * 10, .01);
+        engine.Tick(State(buttons: GamepadButtons.South), [], 120, .01);
+        engine.Tick(default, [], 130, .01);
+        engine.Tick(State(lx: 1), [], 140, .01);
+        Equal(10, desktop.DragMoves);
+        True(desktop.ButtonEvents.SequenceEqual([(false, true), (false, false)]));
     }),
     ("按压扳机并拨动左摇杆执行左键拖动，期间不触发右键或吸附，松开释放", () =>
     {
@@ -983,6 +1400,23 @@ var tests = new (string Name, Action Run)[]
         Equal(AppFilterMode.Pause, AppFilterPolicy.Evaluate("Example", null, saved));
         saved.DisabledApps.Add("steam.exe");
         Equal(AppFilterMode.Pause, AppFilterPolicy.Evaluate("steam", null, saved));
+    }),
+    ("读取新版配置保留滚动速度，过滤器按实际匹配规则去重，手动和自动目录独立", () =>
+    {
+        var settings = Settings.FromJson("""
+            {"SchemaVersion":5,"ScrollSpeed":9,
+             "DisabledApps":["Editor.exe","editor","D:/Tools/Editor.exe"],
+             "ScanDisabledApps":["EDITOR","d:\\tools\\editor.exe","Reader",null],
+             "GameFolders":["D:/Games/","d:\\Games"],"DetectedGameFolders":["D:/Games"]}
+            """);
+        Near(9, settings.ScrollSpeed);
+        True(settings.DisabledApps.SequenceEqual(["Editor.exe", "D:/Tools/Editor.exe"]));
+        Equal("Reader", settings.ScanDisabledApps.Single());
+        Equal("D:/Games/", settings.GameFolders.Single());
+        Equal("D:/Games", settings.DetectedGameFolders!.Single());
+        var rules = settings.DisabledApps;
+        new SettingsViewModel(settings).CursorSpeed = 500;
+        True(ReferenceEquals(rules, settings.DisabledApps));
     }),
     ("两级过滤支持进程、完整路径、跨组移动及移除，应用规则优先于目录", () =>
     {
@@ -1122,7 +1556,7 @@ var tests = new (string Name, Action Run)[]
         True(desktop.Cursor == position && desktop.Clicks.Count == 0 && desktop.TaskViews == 0);
         True(desktop.Vertical == 0 && desktop.Horizontal == 0 && settings.SnapEnabled);
         engine.Tick(State(lx: 1, buttons: GamepadButtons.East), [], 80, 0.016);
-        True(desktop.Cursor.X > position.X && desktop.Clicks.Single());
+        True(desktop.Cursor.X > position.X && desktop.Backs == 1);
     }),
     ("前台切换取消滑行，从过滤窗口返回时十字键须先回中", () =>
     {
@@ -1204,14 +1638,14 @@ var tests = new (string Name, Action Run)[]
         var source = new Settings { DisabledApps = ["A"], GameFolders = ["B"], ScanDisabledApps = ["C"], DetectedGameFolders = ["D"] };
         var copy = source.Copy();
         source.DisabledApps.Clear(); source.GameFolders.Clear(); source.ScanDisabledApps.Clear(); source.DetectedGameFolders.Clear();
-        source.Bindings.TryAssign(BindingAction.RightClick, 0, GamepadButton.None);
+        source.Bindings.TryAssign(BindingAction.NavigateBack, 0, GamepadButton.None);
         Equal("A", copy.DisabledApps.Single()); Equal("B", copy.GameFolders.Single());
         Equal("C", copy.ScanDisabledApps.Single()); Equal("D", copy.DetectedGameFolders!.Single());
-        Equal(GamepadButton.East, copy.Bindings[BindingAction.RightClick][0]);
+        Equal(GamepadButton.East, copy.Bindings[BindingAction.NavigateBack][0]);
         var (desktop, engine) = Engine(source);
         engine.ApplySettings(copy);
         engine.Tick(State(buttons: GamepadButtons.East), [], 10, 0.008);
-        True(desktop.Clicks.Single());
+        Equal(1, desktop.Backs);
     }),
     ("滚动刷新保留首尾并限制连续请求", () =>
     {
@@ -1299,7 +1733,8 @@ static TestNode? NextNode(TestNode node)
     var index = node.Parent.Children.IndexOf(node) + 1;
     return index < node.Parent.Children.Count ? node.Parent.Children[index] : null;
 }
-static ControllerState State(double lx = 0, double ly = 0, double rx = 0, double ry = 0, double lt = 0, double rt = 0, bool lb = false, bool rb = false, GamepadButtons buttons = GamepadButtons.None) => new(new(lx, ly), new(rx, ry), lt, rt, lb, rb, buttons);
+static ControllerState State(double lx = 0, double ly = 0, double rx = 0, double ry = 0, double lt = 0, double rt = 0, bool lb = false, bool rb = false, GamepadButtons buttons = GamepadButtons.None) =>
+    new(new(lx, ly), new(rx, ry), lt, rt, buttons | (lb ? GamepadButtons.LeftShoulder : 0) | (rb ? GamepadButtons.RightShoulder : 0));
 static (FakeDesktop, InputEngine) Engine(Settings? settings = null)
 {
     var d = new FakeDesktop(); var e = new InputEngine(d, settings ?? new()); e.Tick(default, [], 0, 0.016); return (d, e);
@@ -1313,12 +1748,21 @@ sealed class FakeDesktop : IDesktopInput
     public Vec Cursor { get; private set; }
     public List<bool> Clicks { get; } = [];
     public List<(bool Right, bool Down)> ButtonEvents { get; } = [];
-    public int Vertical, Horizontal, TaskViews;
+    public int Vertical, Horizontal, TaskViews, VoiceTypings, Backs;
+    public void NavigateBack() => Backs++;
+    public int DragMoves { get; private set; }
+    public void DragTo(Vec position)
+    {
+        if (ButtonEvents.Last() != (false, true)) throw new Exception("Drag without left button down");
+        DragMoves++;
+        Cursor = position;
+    }
     public void Move(Vec position) => Cursor = position;
     public void Click(bool right) => Clicks.Add(right);
     public void MouseButton(bool right, bool down) => ButtonEvents.Add((right, down));
     public void Scroll(int vertical, int horizontal) { Vertical += vertical; Horizontal += horizontal; }
     public void TaskView() => TaskViews++;
+    public void VoiceTyping() => VoiceTypings++;
 }
 
 sealed class TestNode(int id)

@@ -17,9 +17,11 @@ public static class ScanPolicy
     public static bool ShouldRefreshShell(ScanRefreshReason reason) =>
         (reason & (ScanRefreshReason.Startup | ScanRefreshReason.WindowLifecycle |
             ScanRefreshReason.TaskbarLayout | ScanRefreshReason.TaskbarProbe)) != 0;
+    public static bool IsValidBounds(Box box) => box.IsValid && box.Width >= 4 && box.Height >= 4;
+
     public static bool IsActionable(bool isWindow, bool isContainer, bool hasActionPattern,
-        bool hasValuePattern, bool focusable, bool typicalInteractiveType) =>
-        !isWindow && (hasActionPattern || hasValuePattern || (!isContainer && (focusable || typicalInteractiveType)));
+        bool hasValuePattern, bool focusable, bool typicalInteractiveType, bool unknownType = false) =>
+        !isWindow && (unknownType || hasActionPattern || hasValuePattern || (!isContainer && (focusable || typicalInteractiveType)));
 
     public static bool IsUsable(ScanScope scope, nint capturedForeground, nint currentForeground, bool desktopHasFocus) =>
         (scope & ScanScope.Taskbar) != 0 ||

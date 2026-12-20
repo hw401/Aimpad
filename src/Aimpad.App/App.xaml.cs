@@ -33,9 +33,10 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        var smokeTest = Array.IndexOf(Environment.GetCommandLineArgs(), "--smoke-test") >= 0;
+        var arguments = Environment.GetCommandLineArgs();
+        var smokeTest = Array.IndexOf(arguments, "--smoke-test") >= 0;
         var background = !smokeTest && (
-            Array.IndexOf(Environment.GetCommandLineArgs(), StartupRegistration.Argument) >= 0 ||
+            Array.IndexOf(arguments, StartupRegistration.Argument) >= 0 ||
             StartupRegistration.IsStartupTaskActivation());
         if (smokeTest) TryWriteLog("smoke-trace.log", "Launching test instance\n", inBaseDirectory: true);
         // A read-only smoke test can run alongside the user's live navigation instance.
@@ -49,7 +50,7 @@ public partial class App : Application
         // The old process exits only after the user accepts the UAC prompt. A
         // newly started copy may reach OnLaunched before the old one releases.
         if (!created && instance is not null && !smokeTest && InputAccess.Elevated &&
-            Array.IndexOf(Environment.GetCommandLineArgs(), InputAccess.RestartArgument) >= 0)
+            Array.IndexOf(arguments, InputAccess.RestartArgument) >= 0)
         {
             try { created = instance.WaitOne(TimeSpan.FromSeconds(10)); }
             catch (AbandonedMutexException) { created = true; }

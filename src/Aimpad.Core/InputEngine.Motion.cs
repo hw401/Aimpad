@@ -23,10 +23,17 @@ public sealed partial class InputEngine
         var travel = settings.CursorInertia
             ? Integrate(ref cursorVelocity, left, dt, 0.050, 0.038)
             : left * dt;
-        var step = travel * settings.CursorSpeed + remainder;
+        MoveBy(origin, travel * settings.CursorSpeed, drag: false);
+    }
+
+    private void MoveBy(Vec origin, Vec displacement, bool drag)
+    {
+        var step = displacement + remainder;
         var whole = new Vec(Math.Truncate(step.X), Math.Truncate(step.Y));
         remainder = step - whole;
-        if (whole != default) desktop.Move(origin + whole);
+        if (whole == default) return;
+        if (drag) desktop.DragTo(origin + whole);
+        else desktop.Move(origin + whole);
     }
 
     private void CancelSnap()
@@ -72,8 +79,7 @@ public sealed partial class InputEngine
         var t = snapDurationMs <= 0 ? 1.0 : Math.Clamp((nowMs - snapStartMs) / snapDurationMs, 0.0, 1.0);
         if (t >= 1.0)
         {
-            desktop.Move(snapGoal);
-            CancelSnap();
+            CompleteSnapImmediately();
             return;
         }
         // Ease-out cubic: fast launch (large ring) smoothly decelerating into target (minimum radius).

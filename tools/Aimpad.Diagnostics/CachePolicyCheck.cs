@@ -7,14 +7,13 @@ internal static class CachePolicyCheck
     internal static int Run(string output)
     {
         const long capturedAt = 100;
-        var now = Environment.TickCount64 + 600000;
         static RootScanSnapshot Root(ScanScope scope, nint window, string name) => new(
             new(window, window, scope), [new(name, name, new Box((int)window, 0, 20, 20), window)],
             capturedAt, 10, true, 1, 0, 0, 0, 0, 0, 0);
         var snapshot = new ScanSnapshot([
             Root(ScanScope.Foreground, 10, "app"), Root(ScanScope.Desktop, 20, "desktop"), Root(ScanScope.Taskbar, 30, "taskbar")
-        ], capturedAt, 10, "Fixture");
-        string[] Names(nint foreground, bool desktopFocused) => snapshot.UsableTargets(foreground, now, desktopFocused)
+        ], 10, "Fixture");
+        string[] Names(nint foreground, bool desktopFocused) => snapshot.UsableTargets(foreground, desktopFocused)
             .Select(target => target.Name).Order().ToArray();
         var app = Names(10, false);
         var desktop = Names(20, true);
@@ -30,7 +29,7 @@ internal static class CachePolicyCheck
         {
             static nint Hit(Vec point) => point.X == 30 ? 0 : (nint)(point.X - 10);
             snapshot.CollectNearby(foreground, focused, origin, radius, Hit, nearby);
-            return nearby.SequenceEqual(snapshot.UsableTargets(foreground, now, focused)
+            return nearby.SequenceEqual(snapshot.UsableTargets(foreground, focused)
                 .Where(t => t.Bounds.EdgeDistance(origin) <= radius && Hit(t.Bounds.Center) == t.Window));
         }
         var nearbyMatches = NearbyMatches(10, false, default, 30) && NearbyMatches(20, true, default, 40)
@@ -40,7 +39,7 @@ internal static class CachePolicyCheck
         var dense = Enumerable.Range(0, 3000).Select(i => new Target(i.ToString(), "",
             new(random.Next(-1800, 1800), random.Next(-1080, 1080), i % 97 == 0 ? 5000 : random.Next(4, 200),
                 random.Next(4, 240)), 10)).ToArray();
-        var grid = new ScanSnapshot([snapshot.Roots[0] with { Targets = dense }], 0, 10, "");
+        var grid = new ScanSnapshot([snapshot.Roots[0] with { Targets = dense }], 10, "");
         for (int i = 0; i < 150; ++i)
         {
             var origin = new Vec(random.Next(-2000, 2000), random.Next(-1200, 1200));
@@ -52,7 +51,11 @@ internal static class CachePolicyCheck
         var message = new UiaMessage("event", Change: new(ScanRefreshReason.Structure, StructureChangeType: 0,
             IsEnabled: false, X: 0), SubtreeResolved: false);
         var wireRoundTrip = JsonSerializer.Deserialize<UiaMessage>(message.Serialize()) == message;
-        wireRoundTrip &= CheckFrames(message);
+        var focusZero = new UiaMessage("reply", 7, EditorId: "42.1", EditorBounds: WireBox.From(new Box(0, 0, 120, 32)));
+        var focusNeg = new UiaMessage("reply", 8, EditorId: "42.2", EditorBounds: WireBox.From(new Box(-1280.5, -240, 300, 36)));
+        wireRoundTrip &= JsonSerializer.Deserialize<UiaMessage>(focusZero.Serialize()) == focusZero
+            && JsonSerializer.Deserialize<UiaMessage>(focusNeg.Serialize()) == focusNeg;
+        wireRoundTrip &= CheckFrames(message) && CheckFrames(focusZero) && CheckFrames(focusNeg);
         var tabPruning = CheckTabPruning();
         var passed = appDoesNotExpire && desktopDisabledWhileAppFocused && desktopRestoredOnFocus && taskbarAlwaysAvailable
             && desktopCacheNotDeleted && nearbyMatches && indexedFilter && wireRoundTrip && tabPruning;
@@ -106,7 +109,7 @@ internal static class CachePolicyCheck
 
     private static bool CheckFrames(UiaMessage change)
     {
-        var target = new WireTarget("控件", "名字🎮" + new string('测', 8192), -300, 4, 22.5, 12, -1);
+        var target = new WireTarget("控件", "名字🎮" + new string('测', 8192), -300, 4, 22.5, 125, -1, SliderHeaderHeight: 19);
         var read = new NodeReadResult(target, UnknownType: true, RuntimeId: "id", Ancestors: ["父", "id"], IsContainer: true);
         UiaMessage[] messages =
         [

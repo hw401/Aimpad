@@ -16,6 +16,7 @@ public sealed class ScanSubscriptions : IDisposable
         AutomationElement.BoundingRectangleProperty.Id,
         AutomationElement.NameProperty.Id,
         AutomationElement.IsEnabledProperty.Id,
+        ValuePattern.IsReadOnlyProperty.Id,
         AutomationElement.IsOffscreenProperty.Id,
         AutomationElement.IsKeyboardFocusableProperty.Id,
         ExpandCollapsePattern.ExpandCollapseStateProperty.Id,

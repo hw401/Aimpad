@@ -18,29 +18,20 @@ public sealed partial class MainWindow
 
     private void RefreshFiltersUi()
     {
-        void ShowApps(StackPanel list, List<string> apps)
+        void ShowEntries(StackPanel list, List<string> entries)
         {
             list.Children.Clear();
-            list.Visibility = apps.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-            foreach (var app in apps)
-                list.Children.Add(CreateRemovableRow(app, () =>
+            list.Visibility = entries.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            foreach (var entry in entries)
+                list.Children.Add(CreateRemovableRow(entry, () =>
                 {
-                    var current = list == ScanDisabledAppsList ? settings.ScanDisabledApps : settings.DisabledApps;
-                    current.Remove(app);
+                    entries.Remove(entry);
                     model.NotifyFiltersChanged();
                 }));
         }
-        ShowApps(ScanDisabledAppsList, settings.ScanDisabledApps);
-        ShowApps(DisabledAppsList, settings.DisabledApps);
-
-        GameFoldersList.Children.Clear();
-        GameFoldersList.Visibility = settings.GameFolders.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-        foreach (var folder in settings.GameFolders)
-            GameFoldersList.Children.Add(CreateRemovableRow(folder, () =>
-            {
-                settings.GameFolders.Remove(folder);
-                model.NotifyFiltersChanged();
-            }));
+        ShowEntries(ScanDisabledAppsList, settings.ScanDisabledApps);
+        ShowEntries(DisabledAppsList, settings.DisabledApps);
+        ShowEntries(GameFoldersList, settings.GameFolders);
 
         RefreshFoldersText.Text = L.Get(refreshingFolders ? "RefreshingFolders" : "RefreshFolders");
         RefreshFoldersButton.IsEnabled = !refreshingFolders && settings.AutoDetectGameFolders;

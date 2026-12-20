@@ -4,7 +4,7 @@ namespace Aimpad.Core;
 
 public sealed class Settings
 {
-    public int SchemaVersion => 3;
+    public int SchemaVersion => 5;
     public double DeadZone { get; set; } = 0.22;
     public double SnapRadius { get; set; } = 80;
     public const double DefaultConeDegrees = 25;
@@ -31,6 +31,8 @@ public sealed class Settings
     public List<string>? DetectedGameFolders { get; set; }
     public bool MinimizeOnClose { get; set; } = true;
     public bool StartupPrompted { get; set; }
+    public bool WheelEnabled { get; set; }
+    public bool WheelTutorialCompleted { get; set; }
     public bool TutorialCompleted { get; set; }
 
     public Settings Copy()
@@ -47,28 +49,31 @@ public sealed class Settings
     public static Settings FromJson(string json)
     {
         using var document = JsonDocument.Parse(json);
-        var settings = document.Deserialize<Settings>() ?? new Settings();
         var root = document.RootElement;
-        if (root.ValueKind == JsonValueKind.Object && !root.TryGetProperty(nameof(TutorialCompleted), out _))
-            settings.TutorialCompleted = true;
-        // v0.8.2 added the D-pad angle. Versioned saves can explicitly select either old default.
-        if (root.ValueKind == JsonValueKind.Object && !root.TryGetProperty(nameof(SchemaVersion), out _))
+        var settings = root.Deserialize<Settings>();
+        if (settings is null) return new Settings();
+        if (!root.TryGetProperty(nameof(TutorialCompleted), out _)) settings.TutorialCompleted = true;
+        if (root.TryGetProperty(nameof(SchemaVersion), out var version))
         {
+            // The v4 tutorial taught release-to-type, which now cancels.
+            if (version.ValueKind == JsonValueKind.Number && version.TryGetInt32(out var schema) && schema == 4)
+                settings.WheelTutorialCompleted = false;
+        }
+        else
+        {
+            // Only unversioned saves used these defaults.
             var previousDefault = root.TryGetProperty(nameof(DPadConeDegrees), out _) ? 20 : 30;
             if (settings.ConeDegrees == previousDefault) settings.ConeDegrees = DefaultConeDegrees;
-        }
-        // A v0.7 save always includes ShowWindow, including when explicitly set to None.
-        if (document.RootElement.ValueKind == JsonValueKind.Object &&
-            (!document.RootElement.TryGetProperty(nameof(Bindings), out var bindings) ||
-             bindings.ValueKind != JsonValueKind.Object || !bindings.TryGetProperty(nameof(BindingAction.ShowWindow), out _)))
-        {
-            if (settings.ScrollSpeed == 9) settings.ScrollSpeed = DefaultScrollSpeed;
+            // v0.7 always includes ShowWindow, even when explicitly unbound.
+            if (settings.ScrollSpeed == 9 && (!root.TryGetProperty(nameof(Bindings), out var bindings) ||
+                bindings.ValueKind != JsonValueKind.Object || ButtonBindingsConverter.IsLegacy(bindings)))
+                settings.ScrollSpeed = DefaultScrollSpeed;
         }
         settings.Clamp();
         return settings;
     }
 
-    public void Clamp()
+    internal void ClampValues()
     {
         static double Limit(double value, double min, double max, double fallback) =>
             double.IsFinite(value) ? Math.Clamp(value, min, max) : fallback;
@@ -82,23 +87,31 @@ public sealed class Settings
         RepeatMs = Limit(RepeatMs, 120, 600, 230);
         if (PreferredController is not ("Auto" or "Xbox" or "DualSense")) PreferredController = "Auto";
         if (!L.IsValidPreference(Language)) Language = L.Auto;
-        Bindings ??= new();
-        DisabledApps = NormalizeList(DisabledApps);
-        ScanDisabledApps = NormalizeList(ScanDisabledApps);
-        GameFolders = NormalizeList(GameFolders);
-        if (DetectedGameFolders is not null) DetectedGameFolders = NormalizeList(DetectedGameFolders);
     }
 
-    private static List<string> NormalizeList(List<string>? items)
+    public void Clamp()
+    {
+        ClampValues();
+        Bindings ??= new();
+        // Resolve duplicates in the same order as Evaluate: a pause rule wins.
+        var apps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        DisabledApps = NormalizeList(DisabledApps, AppFilterPolicy.EntryKey, apps);
+        ScanDisabledApps = NormalizeList(ScanDisabledApps, AppFilterPolicy.EntryKey, apps);
+        GameFolders = NormalizeList(GameFolders, AppFilterPolicy.NormalizePath);
+        if (DetectedGameFolders is not null) DetectedGameFolders = NormalizeList(DetectedGameFolders, AppFilterPolicy.NormalizePath);
+    }
+
+    private static List<string> NormalizeList(List<string>? items, Func<string, string> key, HashSet<string>? seen = null)
     {
         var result = new List<string>();
         if (items is null) return result;
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        seen ??= new(StringComparer.OrdinalIgnoreCase);
         foreach (var raw in items)
         {
-            var trimmed = raw?.Trim().Trim('"');
+            var trimmed = raw?.Trim().Trim('"').Trim();
             if (string.IsNullOrWhiteSpace(trimmed)) continue;
-            if (seen.Add(trimmed)) result.Add(trimmed);
+            var normalized = key(trimmed);
+            if (normalized.Length > 0 && seen.Add(normalized)) result.Add(trimmed);
         }
         return result;
     }

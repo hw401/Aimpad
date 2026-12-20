@@ -4,10 +4,13 @@ public interface IDesktopInput
 {
     Vec Cursor { get; }
     void Move(Vec position);
+    void DragTo(Vec position) => Move(position);
     void Click(bool right);
     void MouseButton(bool right, bool down);
     void Scroll(int vertical, int horizontal);
     void TaskView();
+    void VoiceTyping();
+    void NavigateBack();
 }
 
 public readonly record struct SnapVisualState(bool Active, Vec Position, double SpeedDipPerSec, double RadiusDip, double Opacity)
@@ -40,7 +43,7 @@ public sealed partial class InputEngine
 
     private readonly TriggerGesture leftClick = new();
     private readonly List<SnapSelector.Candidate> candidates = new();
-    private bool rightClickHeld, taskViewHeld, toggleSnapHeld, armed, moving, snapping;
+    private bool backHeld, rightClickHeld, taskViewHeld, voiceTypingHeld, toggleSnapHeld, armed, moving, snapping;
     private Vec lastDirection, remainder, snapStart, snapGoal;
     private Vec cursorVelocity;
     private readonly ScrollMotion scrolling = new();
@@ -64,7 +67,7 @@ public sealed partial class InputEngine
     public bool Paused { get; private set; }
     public string LastAction { get; private set; } = L.Get("ActionWaitNeutral");
     public SnapVisualState SnapVisual { get; private set; }
-    public event Action? SnapToggled;
+    public event Action<bool>? SnapToggled;
 
     public void ApplySettings(Settings snapshot) => settings = snapshot;
 
@@ -77,16 +80,23 @@ public sealed partial class InputEngine
         Paused = paused;
         if (IsDragging) desktop.MouseButton(false, false);
         leftClick.Reset();
-        rightClickHeld = taskViewHeld = toggleSnapHeld = false;
-        armed = false; moving = false;
-        lastPad = default; nextPad = 0;
-        StopMomentum();
-        capturedId = null; capturedBounds = default; escapingCapture = false;
-        CancelSnap();
+        backHeld = rightClickHeld = taskViewHeld = voiceTypingHeld = toggleSnapHeld = false;
+        armed = false;
+        ForegroundChanged();
         LastAction = L.Get(Paused ? "ActionPaused" : "ActionWaitNeutral");
     }
 
-    public void StopMomentum()
+    // The wheel gates held controls across mode changes. Preserve the
+    // reconnect interlock while cancelling pending desktop gestures.
+    public void SwitchInputMode()
+    {
+        var wasArmed = armed;
+        Reset();
+        armed = wasArmed;
+        if (armed) LastAction = L.Get("ActionReady");
+    }
+
+    private void StopMomentum()
     {
         cursorVelocity = remainder = default;
         scrolling.Reset();
@@ -95,11 +105,10 @@ public sealed partial class InputEngine
     public void ForegroundChanged()
     {
         StopMomentum();
-        CancelSnap();
-        capturedId = null;
-        escapingCapture = moving = false;
+        CancelInvalidTarget();
+        moving = false;
         lastPad = default;
-        nextPad = nextSnap = 0;
+        nextPad = 0;
     }
 
     public void Tick(ControllerState state, IReadOnlyList<Target> targets, double nowMs, double deltaSeconds, double dpiScale = 1.0, bool snapAllowed = true)
@@ -130,9 +139,18 @@ public sealed partial class InputEngine
             nextSnap = nowMs;
         }
         if (!settings.CursorInertia && cursorVelocity != default) cursorVelocity = remainder = default;
-        var rightClickPressed = bindings.IsPressed(BindingAction.RightClick, state);
-        var taskViewPressed = bindings.IsPressed(BindingAction.TaskView, state);
-        if ((rightClickPressed && !rightClickHeld) || (taskViewPressed && !taskViewHeld))
+        var backPressed = bindings.PressEdge(BindingAction.NavigateBack, state, ref backHeld);
+        if (backPressed && !IsDragging)
+        {
+            StopMomentum();
+            CancelSnap();
+            desktop.NavigateBack();
+            LastAction = L.Get("BindingBack");
+        }
+        var rightClickPressed = bindings.PressEdge(BindingAction.RightClick, state, ref rightClickHeld);
+        var taskViewPressed = bindings.PressEdge(BindingAction.TaskView, state, ref taskViewHeld);
+        var voiceTypingPressed = bindings.PressEdge(BindingAction.VoiceTyping, state, ref voiceTypingHeld);
+        if (rightClickPressed || taskViewPressed || voiceTypingPressed)
             StopMomentum();
 
         // All left-click buttons act as one held mouse button, even during handoff.
@@ -147,10 +165,7 @@ public sealed partial class InputEngine
             if (stickDeflected)
             {
                 var origin = desktop.Cursor;
-                var step = left * (settings.CursorSpeed * deltaSeconds) + remainder;
-                var whole = new Vec(Math.Truncate(step.X), Math.Truncate(step.Y));
-                remainder = step - whole;
-                desktop.Move(origin + whole);
+                MoveBy(origin, left * (settings.CursorSpeed * deltaSeconds), drag: true);
                 moving = true; lastDirection = left.Normalized;
             }
             else { moving = false; remainder = default; }
@@ -272,50 +287,52 @@ public sealed partial class InputEngine
             LastAction = wheel.Vertical != 0 ? L.Get("ActionVerticalScroll") : L.Get("ActionHorizontalScroll");
         }
 
-        if (rightClickPressed && !rightClickHeld && !IsDragging)
+        if (rightClickPressed && !IsDragging)
         {
-            if (snapping) CompleteSnapImmediately();
+            CompleteSnapImmediately();
             desktop.Click(true);
             LastAction = L.Get("ActionRightClick");
         }
-        rightClickHeld = rightClickPressed;
 
-        if (taskViewPressed && !taskViewHeld)
+        if (taskViewPressed)
         {
             desktop.TaskView();
             LastAction = L.Get("ActionTaskView");
         }
-        taskViewHeld = taskViewPressed;
 
-        var toggleSnapPressed = bindings.IsPressed(BindingAction.ToggleSnap, state);
-        if (toggleSnapPressed && !toggleSnapHeld)
+        if (voiceTypingPressed && !IsDragging)
+        {
+            CancelSnap();
+            desktop.VoiceTyping();
+            LastAction = L.Get("ActionVoiceTyping");
+        }
+
+        var toggleSnapPressed = bindings.PressEdge(BindingAction.ToggleSnap, state, ref toggleSnapHeld);
+        if (toggleSnapPressed)
         {
             settings.SnapEnabled = !settings.SnapEnabled;
-            SnapToggled?.Invoke();
+            SnapToggled?.Invoke(settings.SnapEnabled);
             LastAction = settings.SnapEnabled ? L.Get("ActionSnapEnabled") : L.Get("ActionSnapDisabled");
         }
-        toggleSnapHeld = toggleSnapPressed;
     }
 
     private void HandleLeftClick(double pressure, double nowMs, bool canStartDrag)
     {
-        var ev = leftClick.UpdateWithDrag(pressure, nowMs, settings.LongPressMs, canStartDrag);
-        if (ev != TriggerEvent.None || (pressure >= 0.25 && !IsDragging)) StopMomentum();
-        if (pressure >= 0.25 && snapping) CompleteSnapImmediately();
+        var ev = leftClick.Update(pressure, nowMs, settings.LongPressMs, canStartDrag);
+        var pressed = pressure >= ControllerState.PressThreshold;
+        if (ev != TriggerEvent.None || (pressed && !IsDragging)) StopMomentum();
+        if (pressed || ev is TriggerEvent.LeftClick or TriggerEvent.RightClick) CompleteSnapImmediately();
         switch (ev)
         {
             case TriggerEvent.LeftClick:
-                if (snapping) CompleteSnapImmediately();
                 desktop.Click(false);
                 LastAction = L.Get("ActionLeftClick");
                 break;
             case TriggerEvent.RightClick:
-                if (snapping) CompleteSnapImmediately();
                 desktop.Click(true);
                 LastAction = L.Get("ActionRightClick");
                 break;
             case TriggerEvent.DragStarted:
-                if (snapping) CompleteSnapImmediately();
                 remainder = default;
                 desktop.MouseButton(false, true);
                 LastAction = L.Get("ActionDragging");

@@ -17,10 +17,12 @@ public sealed partial class MainWindow
     private static string ActionLabel(BindingAction action) => action switch
     {
         BindingAction.LeftClick => L.Get("BindingLeftClick"),
+        BindingAction.NavigateBack => L.Get("BindingBack"),
         BindingAction.RightClick => L.Get("BindingRightClick"),
         BindingAction.TaskView => L.Get("BindingTaskView"),
         BindingAction.ToggleSnap => L.Get("BindingToggleSnap"),
         BindingAction.ShowWindow => L.Get("BindingShowWindow"),
+        BindingAction.VoiceTyping => L.Get("BindingVoiceTyping"),
         _ => throw new ArgumentOutOfRangeException(nameof(action))
     };
 
@@ -116,9 +118,10 @@ public sealed partial class MainWindow
             return string.Join("  ·  ", labels.DefaultIfEmpty(L.Get("ButtonUnbound")));
         }
         GuideConfirmKey.Text = Keys(BindingAction.LeftClick);
-        GuideRightClickKey.Text = Keys(BindingAction.RightClick);
+        GuideBackKey.Text = Keys(BindingAction.NavigateBack);
         GuideSnapKey.Text = Keys(BindingAction.ToggleSnap);
         GuideShowWindowKey.Text = Keys(BindingAction.ShowWindow);
         GuideTaskViewKey.Text = Keys(BindingAction.TaskView);
+        GuideVoiceTypingKey.Text = Keys(BindingAction.VoiceTyping);
     }
 }

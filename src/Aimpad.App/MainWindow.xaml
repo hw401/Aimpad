@@ -19,6 +19,9 @@
                 <NavigationViewItem x:Name="SettingsItem" Tag="Settings">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE9E9;"/></NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem x:Name="InputSettingsItem" Tag="InputSettings">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE765;"/></NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItem x:Name="BindingsItem" Tag="Bindings">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE7FC;"/></NavigationViewItem.Icon>
                 </NavigationViewItem>
@@ -56,7 +59,7 @@
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                                         <Grid.RowDefinitions>
                                             <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
-                                            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
                                         </Grid.RowDefinitions>
                                         <StackPanel Spacing="2">
                                             <TextBlock x:Name="GuideLeftStickText" Style="{StaticResource BodyStrongTextBlockStyle}"/>
@@ -71,8 +74,8 @@
                                             <TextBlock x:Name="GuideConfirmDescText" Style="{StaticResource SecondaryTextStyle}"/>
                                         </StackPanel>
                                         <StackPanel Grid.Row="1" Grid.Column="1" Spacing="2">
-                                            <TextBlock x:Name="GuideRightClickKey" TextWrapping="Wrap" Style="{StaticResource BodyStrongTextBlockStyle}"/>
-                                            <TextBlock x:Name="GuideRightClickDescText" Style="{StaticResource SecondaryTextStyle}"/>
+                                            <TextBlock x:Name="GuideBackKey" TextWrapping="Wrap" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                                            <TextBlock x:Name="GuideBackDescText" Style="{StaticResource SecondaryTextStyle}"/>
                                         </StackPanel>
                                         <StackPanel Grid.Row="2" Spacing="2">
                                             <TextBlock x:Name="GuideDragText" Style="{StaticResource BodyStrongTextBlockStyle}"/>
@@ -95,6 +98,10 @@
                                             <TextBlock x:Name="GuideDPadDescText" Style="{StaticResource SecondaryTextStyle}"/>
                                         </StackPanel>
                                         <StackPanel Grid.Row="4" Grid.Column="1" Spacing="2">
+                                            <TextBlock x:Name="GuideVoiceTypingKey" TextWrapping="Wrap" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                                            <TextBlock x:Name="GuideVoiceTypingDescText" Style="{StaticResource SecondaryTextStyle}"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Row="5" Spacing="2">
                                             <TextBlock x:Name="GuideTrayText" Style="{StaticResource BodyStrongTextBlockStyle}"/>
                                             <TextBlock x:Name="GuideTrayDescText" Style="{StaticResource SecondaryTextStyle}"/>
                                         </StackPanel>
@@ -255,6 +262,19 @@
                                         <Slider x:Name="RepeatSlider" Grid.Row="1" Grid.ColumnSpan="2" Minimum="120" Maximum="600" StepFrequency="10" Value="{Binding RepeatMs, Mode=TwoWay}"/>
                                     </Grid>
                                 </StackPanel>
+                            </Border>
+                        </StackPanel>
+
+                        <StackPanel x:Name="InputSettingsPanel" Visibility="Collapsed" Spacing="16">
+                            <Border Style="{StaticResource CardStyle}">
+                                <Grid ColumnSpacing="24">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="4">
+                                        <TextBlock x:Name="WheelEnabledTitleText" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                                        <TextBlock x:Name="WheelEnabledDescText" Style="{StaticResource SecondaryTextStyle}"/>
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="WheelEnabledSwitch" Grid.Column="1" Style="{StaticResource RowSwitchStyle}" IsOn="{Binding WheelEnabled, Mode=TwoWay}"/>
+                                </Grid>
                             </Border>
                         </StackPanel>
 

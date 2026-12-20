@@ -38,6 +38,8 @@ The app interface is in Simplified Chinese. The tutorial uses a practice area, s
 
 </details>
 
+**Switch between your controller and the keyboard or mouse at any time.** Pressing a key, moving the mouse, clicking or scrolling closes the text wheel and pauses scanning, snapping and controller mappings. Press a controller button, squeeze a trigger or move a stick beyond its dead zone to resume. Release any controls you were already holding before using them again. App filters still apply.
+
 ## Default controls
 
 | Action | Xbox | DualSense |
@@ -46,12 +48,19 @@ The app interface is in Simplified Chinese. The tutorial uses a practice area, s
 | Snap by direction | D-pad | D-pad |
 | Scroll vertically or horizontally | Right stick | Right stick |
 | Click, hold for right-click, or drag | A, LT, RT | ✕, L2, R2 |
-| Right-click immediately | B | ○ |
+| Back (where supported) | B | ○ |
 | Toggle snapping | Y | △ |
 | Toggle Task View | LB, RB | L1, R1 |
+| Toggle Windows Voice Typing (Win+H) | View | Create (Share) |
 | Open the control panel | Menu | Options |
 
 Every button mapped to left-click works the same way. **Tap and release** to click. **Hold still** for 480 ms to right-click once. To **drag**, hold the button and move the left stick before the long press fires. Release to drop.
+
+## Text wheel
+
+Off by default; enable it in **Input Settings**. Once enabled, focus a supported editable field with a controller connected to show the wheel near its top-right corner. Press A / ✕ to finish the first-use guide. Aim with the right stick and press it (R3 / RS) to type. Recenter to cancel. Use LB / RB or L1 / R1 to cycle through five pages of six symbols. Press Y / △ to tap Shift for Microsoft Pinyin, or click the left stick to toggle Caps Lock.
+
+The D-pad or left stick moves the caret one step. X / □ deletes backward. LT / RT or L2 / R2 send up and down arrows for IME candidates. A / ✕ sends Space to confirm or insert a space. Behavior depends on the IME. B / ○ closes the wheel. Passwords, read-only fields and apps excluded from scanning are skipped. Some editors do not expose editability to Windows.
 
 ## Make it yours
 
@@ -65,6 +74,6 @@ Every button mapped to left-click works the same way. **Tap and release** to cli
 
 **Can't click in Task Manager?** Windows may restrict input if Task Manager has higher privileges. Open the panel with Menu / Options and choose **应用设置 → 以管理员身份重启**, or use the tray menu. Approve the Windows prompt manually. Elevation applies to this session only. The controller cannot operate the UAC secure desktop.
 
-**No snap targets?** Aimpad uses Windows UI Automation to find controls in the active window, desktop icons and taskbars across monitors. Some games, canvases and webpages expose no controls. Use the left stick to move freely and check the snap toggle and app filters. There is no virtual keyboard or text entry.
+**No snap targets?** Aimpad uses Windows UI Automation to find controls in the active window, desktop icons and taskbars across monitors. Some games, canvases and webpages expose no controls. Use the left stick to move freely and check the snap toggle and app filters.
 
 **Missing or duplicate input?** Check desktop mappings in Steam Input or DS4Windows, hidden devices in HidHide and the preferred controller in navigation settings. Release all controls after reconnecting. Hardware and Bluetooth driver coverage is still incomplete.

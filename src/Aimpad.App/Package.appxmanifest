@@ -8,13 +8,13 @@
   IgnorableNamespaces="uap uap5 desktop rescap">
 
   <Identity
-    Name="Aimpad.Desktop"
-    Publisher="CN=Aimpad"
-    Version="0.13.1.0" />
+    Name="Mooochi.Aimpad"
+    Publisher="CN=FF14443F-C08F-4304-AAE5-EE2046130E62"
+    Version="1.0.0.0" />
 
   <Properties>
     <DisplayName>Aimpad</DisplayName>
-    <PublisherDisplayName>Aimpad</PublisherDisplayName>
+    <PublisherDisplayName>Mooochi</PublisherDisplayName>
     <Logo>Assets\Store\StoreLogo.png</Logo>
   </Properties>
 

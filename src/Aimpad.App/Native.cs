@@ -37,8 +37,6 @@ internal static class Native
     [DllImport("user32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] internal static extern uint GetDpiForWindow(nint window);
-    [StructLayout(LayoutKind.Sequential)] private struct Rect { public int Left, Top, Right, Bottom; }
-    [DllImport("user32.dll")] private static extern bool GetWindowRect(nint window, out Rect rect);
     [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(nint window, uint attribute, out uint value, uint size);
 
     internal static bool IsFullscreen(nint window)
@@ -47,12 +45,11 @@ internal static class Native
         const long caption = 0x00C00000;
         const uint cloaked = 14;
         if (!NativeWindows.IsWindowVisible(window) || NativeWindows.IsIconic(window) ||
-            !GetWindowRect(window, out var rect) || rect.Right <= rect.Left || rect.Bottom <= rect.Top) return false;
+            NativeWindows.WindowBounds(window) is not { } bounds) return false;
         // A maximized framed window can extend beyond monitor bounds with an auto-hidden taskbar.
         if ((NativeWindows.GetWindowLongPtr(window, styleIndex).ToInt64() & caption) == caption) return false;
         var screen = System.Windows.Forms.Screen.FromHandle(window).Bounds;
-        if (!AppFilterPolicy.CoversMonitor(new(rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top),
-            new(screen.Left, screen.Top, screen.Width, screen.Height))) return false;
+        if (!AppFilterPolicy.CoversMonitor(bounds, new(screen.Left, screen.Top, screen.Width, screen.Height))) return false;
         if (DwmGetWindowAttribute(window, cloaked, out var hidden, sizeof(uint)) == 0 && hidden != 0) return false;
         return !ScanRoots.IsDesktopOrTaskbarClass(NativeWindows.WindowClass(window));
     }

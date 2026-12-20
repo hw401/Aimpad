@@ -52,6 +52,20 @@ public sealed partial class MainWindow
         var path = Path.Combine(AppContext.BaseDirectory, "smoke-test.json");
         try
         {
+            foreach (var dark in new[] { false, true })
+            foreach (var sampleWheel in new[] { new WheelVisual(true, true, 0, 1), new WheelVisual(true, false, 0, 4) })
+            {
+                var (width, height) = WheelOverlay.Dimensions(sampleWheel);
+                using var image = new System.Drawing.Bitmap(width * 2, height * 2);
+                using (var graphics = System.Drawing.Graphics.FromImage(image))
+                {
+                    graphics.ScaleTransform(2, 2);
+                    WheelOverlay.Paint(graphics, sampleWheel, sampleWheel.Tutorial, dark, WheelOverlay.Accent(new(), dark));
+                }
+                var sampleName = "smoke-wheel" + (sampleWheel.Tutorial ? "-guide" : "") + (dark ? "-dark" : "");
+                image.Save(Path.Combine(AppContext.BaseDirectory, sampleName + ".png"),
+                    System.Drawing.Imaging.ImageFormat.Png);
+            }
             bool ringRendered;
             using (var overlay = new SnapRingOverlay())
             {
@@ -88,13 +102,17 @@ public sealed partial class MainWindow
             await Task.Delay(180);
             // Test the real restore path with simulated button states, independent of the user's foreground app.
             var testShortcut = new WindowShortcut(() => false);
-            var menu = default(ControllerState) with { Buttons = GamepadButtons.Start };
-            HandleWindowShortcut(testShortcut, default, [GamepadButton.Start], true);
-            HandleWindowShortcut(testShortcut, menu, [GamepadButton.Start], true);
-            HandleWindowShortcut(testShortcut, menu, [GamepadButton.Start], false);
+            var menu = new ControllerState { Buttons = GamepadButtons.Start };
+            void TestShortcut(ControllerState input, bool filtered)
+            {
+                if (testShortcut.ShouldOpen(input, [GamepadButton.Start], filtered)) ShowFromController();
+            }
+            TestShortcut(default, true);
+            TestShortcut(menu, true);
+            TestShortcut(menu, false);
             var filteredMenuBlocked = !NativeWindows.IsWindowVisible(handle);
-            HandleWindowShortcut(testShortcut, default, [GamepadButton.Start], false);
-            HandleWindowShortcut(testShortcut, menu, [GamepadButton.Start], false);
+            TestShortcut(default, false);
+            TestShortcut(menu, false);
             await Task.Delay(180);
             var windowRestored = hidden && NativeWindows.IsWindowVisible(handle);
             SmokeTrace("Window restored");
@@ -140,20 +158,30 @@ public sealed partial class MainWindow
             ControllerChoice.SelectedIndex = controller;
             await Task.Delay(250);
             await SaveScreenshot("smoke-settings.png");
+            Navigation.SelectedItem = InputSettingsItem;
+            await Task.Delay(180);
+            var wheelEnabled = settings.WheelEnabled;
+            WheelEnabledSwitch.IsOn = !wheelEnabled;
+            var inputSettingsBound = InputSettingsPanel.Visibility == Visibility.Visible && settings.WheelEnabled == !wheelEnabled;
+            WheelEnabledSwitch.IsOn = wheelEnabled;
+            inputSettingsBound &= settings.WheelEnabled == wheelEnabled;
+            await Task.Delay(180);
+            await SaveScreenshot("smoke-input-settings.png");
             Navigation.SelectedItem = BindingsItem;
             await Task.Delay(180);
             var savedBindings = settings.Bindings;
             model.ResetBindings();
             var choice = bindingChoices[(BindingAction.ShowWindow, 0)];
             choice.SelectedIndex = 0;
-            var showKeyBound = settings.Bindings[BindingAction.ShowWindow][0] == GamepadButton.None;
+            var showKeyBound = settings.Bindings[BindingAction.ShowWindow][0] == GamepadButton.None &&
+                bindingChoices[(BindingAction.VoiceTyping, 0)].SelectedIndex == Array.IndexOf(SettingsViewModel.ButtonOptions, GamepadButton.Back);
             choice.SelectedIndex = Array.IndexOf(SettingsViewModel.ButtonOptions, GamepadButton.Start);
             var fourth = bindingChoices[(BindingAction.LeftClick, 3)];
             fourth.SelectedIndex = Array.IndexOf(SettingsViewModel.ButtonOptions, GamepadButton.East);
             await Task.Delay(300);
             var conflictShown = bindingConflict?.Content is string content &&
                 content.Contains(SettingsViewModel.LabelOf(GamepadButton.East)) &&
-                content.Contains(ActionLabel(BindingAction.RightClick)) && content.Contains(ActionLabel(BindingAction.LeftClick));
+                content.Contains(ActionLabel(BindingAction.NavigateBack)) && content.Contains(ActionLabel(BindingAction.LeftClick));
             if (bindingConflict is not null)
             {
                 // Render the dialog surface without the surrounding full-window scrim.
@@ -162,7 +190,7 @@ public sealed partial class MainWindow
             }
             bindingConflict?.Hide();
             var conflictPreserved = await WaitUntilAsync(() => bindingConflict is null, 1500) &&
-                fourth.SelectedIndex == 0 && settings.Bindings.OwnerOf(GamepadButton.East) == BindingAction.RightClick;
+                fourth.SelectedIndex == 0 && settings.Bindings.OwnerOf(GamepadButton.East) == BindingAction.NavigateBack;
             settings.Bindings = savedBindings;
             SettingChanged(nameof(Settings.Bindings));
             await Task.Delay(80);
@@ -242,6 +270,7 @@ public sealed partial class MainWindow
                 WindowRestored = windowRestored,
                 CloseToTray = hidden,
                 AppSettingsBound = appSettingsBound,
+                InputSettingsBound = inputSettingsBound,
                 LanguageBound = languageBound,
                 StartupPromptDismissed = promptDismissed,
                 FilteredMenuBlocked = filteredMenuBlocked,
@@ -257,10 +286,11 @@ public sealed partial class MainWindow
                 ControllerBinding = controllerBound,
                 SettingsRestored = settings.ConeDegrees == stickAngle && settings.DPadConeDegrees == padAngle &&
                     settings.MinimizeOnClose == minimize && Math.Abs(settings.SnapRadius - radius) < 0.01 && settings.SnapEnabled == snap &&
-                    settings.CursorInertia == cursorInertia && settings.ScrollInertia == scrollInertia && settings.Bindings == savedBindings,
+                    settings.CursorInertia == cursorInertia && settings.ScrollInertia == scrollInertia &&
+                    settings.WheelEnabled == wheelEnabled && settings.Bindings == savedBindings,
                 OverviewTargets = ownTargets.Length,
                 SettingsTargets = settingsTargets.Length,
-                TargetsFound = scanner.Snapshot.Targets.Length,
+                TargetsFound = scanner.Snapshot.Roots.Sum(root => root.Targets.Length),
                 ScannerEvents = scannerEvents,
                 ScannerLifecycle = scannerLifecycle,
                 ScannerDiagnostics = scanner.Diagnostics,
@@ -277,7 +307,7 @@ public sealed partial class MainWindow
                 InjectedInput = false
             };
             File.WriteAllText(path, JsonSerializer.Serialize(report, IndentedJson));
-            if (!ringRendered || !savedInOrder || !anglesBound || !appSettingsBound || !languageBound || !promptDismissed || !report.BindingConflict || !report.RawInputRegistered || !report.CursorAvailable || !sliderBound || !switchBound || !inertiaBound || !controllerBound ||
+            if (!ringRendered || !savedInOrder || !anglesBound || !appSettingsBound || !inputSettingsBound || !languageBound || !promptDismissed || !report.BindingConflict || !report.RawInputRegistered || !report.CursorAvailable || !sliderBound || !switchBound || !inertiaBound || !controllerBound ||
                 !traySnapBound || !windowRestored || !filteredMenuBlocked || !filtersBound || !showKeyBound || (!scannerEvents.Passed && scannerEvents.SkippedReason is null) || !scannerLifecycle.Passed || !report.SettingsRestored || ownTargets.Length < 3 || settingsTargets.Length < 3 || report.NativeInputSize != 40)
                 Environment.ExitCode = 1;
         }
@@ -290,7 +320,8 @@ public sealed partial class MainWindow
         if (smokeTest) File.AppendAllText(Path.Combine(AppContext.BaseDirectory, "smoke-trace.log"), text + Environment.NewLine);
     }
 
-    private sealed record ScannerEventCheck(bool Structure, bool Property, bool Focus, bool ProbeExposed, bool ProbeDiscovered, bool Passed, string? SkippedReason = null);
+    private sealed record ScannerEventCheck(bool Structure, bool Property, bool Focus, bool ProbeExposed, bool ProbeDiscovered,
+        bool Passed, string? SkippedReason = null, bool EditableDetected = false, bool ReadOnlyExcluded = false);
     private sealed record ScannerLifecycleCheck(bool Opened, bool Closed, bool ShellRefreshedOnOpen,
         bool ShellRefreshedOnClose, bool FocusAndTaskViewRequestsLeaveShellUnchanged, bool Passed);
 
@@ -343,6 +374,19 @@ public sealed partial class MainWindow
         Grid.SetRow(probe, 1);
         try
         {
+            var field = new TextBox { Width = 190, HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(250, 140, 0, 0) };
+            Grid.SetRow(field, 1);
+            Root.Children.Add(field);
+            Root.UpdateLayout();
+            field.Focus(FocusState.Programmatic);
+            var editing = await WaitUntilAsync(() => scanner.FocusedEditor(handle) is not null, 3500);
+            field.IsReadOnly = true;
+            scanner.RequestRefresh();
+            await Task.Delay(350);
+            var readOnly = await WaitUntilAsync(() => scanner.FocusedEditor(handle) is null, 2000);
+            Root.Children.Remove(field);
+            SmokeTrace($"Editor detected={editing}, read-only excluded={readOnly}");
             var before = scanner.Diagnostics;
             Root.Children.Add(probe);
             Root.UpdateLayout();
@@ -352,7 +396,7 @@ public sealed partial class MainWindow
             var focus = await WaitUntilAsync(() => scanner.Diagnostics.FocusEvents > before.FocusEvents, 4000, 50);
             // WinUI creates automation peers lazily. Wait until the provider has
             // exposed this button before expecting its property-change events.
-            var exposed = await WaitUntilAsync(() => scanner.Snapshot.UsableTargets(handle, Environment.TickCount64)
+            var exposed = await WaitUntilAsync(() => scanner.Snapshot.UsableTargets(handle)
                 .Any(target => target.Name == "Scanner event probe"), 4000, 50);
             before = scanner.Diagnostics;
             probe.Content = "Scanner event probe updated";
@@ -360,7 +404,7 @@ public sealed partial class MainWindow
             Root.UpdateLayout();
             // Wait for the probe itself. Any unrelated property event (for
             // example the dialog closing) used to race the disable/enable pair.
-            bool HasProbe(string name) => scanner.Snapshot.UsableTargets(handle, Environment.TickCount64)
+            bool HasProbe(string name) => scanner.Snapshot.UsableTargets(handle)
                 .Any(target => target.Name == name);
             var renamed = await WaitUntilAsync(() => scanner.Diagnostics.PropertyEvents > before.PropertyEvents &&
                 HasProbe("Scanner event probe updated"), 3000, 50);
@@ -375,8 +419,9 @@ public sealed partial class MainWindow
             SmokeTrace($"Probe renamed={renamed} removed={removed} restored={discovered}");
             var after = scanner.Diagnostics;
             SmokeTrace($"Re-enable events={after.PropertyEvents - before.PropertyEvents} patches={after.LeafPatches - before.LeafPatches} scans={after.AppScanPasses - before.AppScanPasses} subtrees={after.SubtreeScanPasses - before.SubtreeScanPasses}");
-            return new(structure, property, focus, exposed, discovered, structure && property && focus && exposed && discovered,
-                NativeWindows.GetForegroundWindow() != handle ? "测试期间前台窗口发生切换，事件检查结果无效。" : null);
+            return new(structure, property, focus, exposed, discovered, structure && property && focus && exposed && discovered && editing && readOnly,
+                NativeWindows.GetForegroundWindow() != handle ? "测试期间前台窗口发生切换，事件检查结果无效。" : null,
+                editing, readOnly);
         }
         finally { Root.Children.Remove(probe); }
     }

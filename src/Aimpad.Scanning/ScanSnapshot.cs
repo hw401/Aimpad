@@ -2,28 +2,19 @@ using Aimpad.Core;
 
 namespace Aimpad.Scanning;
 
-public sealed record ScanSnapshot(RootScanSnapshot[] Roots, long Created, nint Foreground, string Status)
+public sealed record ScanSnapshot(RootScanSnapshot[] Roots, nint Foreground, string Status)
 {
-    public Target[] Targets
-    {
-        get
-        {
-            var now = Environment.TickCount64;
-            return Roots.SelectMany(root => root.Candidates(now)).ToArray();
-        }
-    }
+    public IEnumerable<Target> UsableTargets(nint foreground) => UsableTargets(foreground, ScanRoots.DesktopHasFocus(foreground));
 
-    public IEnumerable<Target> UsableTargets(nint foreground, long now) => UsableTargets(foreground, now, ScanRoots.DesktopHasFocus(foreground));
-
-    public IEnumerable<Target> UsableTargets(nint foreground, long now, bool desktopHasFocus) => Roots
-        .Where(root => ScanPolicy.IsUsable(root.Root.Scope, root.Foreground, foreground, desktopHasFocus))
-        .SelectMany(root => root.Candidates(now));
+    public IEnumerable<Target> UsableTargets(nint foreground, bool desktopHasFocus) => Roots
+        .Where(root => root.IsUsable(foreground, desktopHasFocus))
+        .SelectMany(root => root.Targets);
 
     public bool ContainsTarget(Target target, nint foreground, bool desktopHasFocus)
     {
         foreach (var root in Roots)
         {
-            if (!ScanPolicy.IsUsable(root.Root.Scope, root.Foreground, foreground, desktopHasFocus)) continue;
+            if (!root.IsUsable(foreground, desktopHasFocus)) continue;
             foreach (var current in root.Targets)
                 if (current.Window == target.Window && current.Bounds == target.Bounds && current.Id == target.Id)
                     return true;
@@ -41,7 +32,7 @@ public sealed record ScanSnapshot(RootScanSnapshot[] Roots, long Created, nint F
         var bottom = origin.Y + radius;
         foreach (var root in Roots)
         {
-            if (!ScanPolicy.IsUsable(root.Root.Scope, root.Foreground, foreground, desktopHasFocus)) continue;
+            if (!root.IsUsable(foreground, desktopHasFocus)) continue;
             if (root.Complete && radius is >= 0 and <= 512 && SpatialIndex.For(root.Targets) is { } index)
             {
                 index.Collect(origin, radius, rootAt, result);

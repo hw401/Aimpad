@@ -17,7 +17,8 @@ public sealed record RootScanSnapshot(ScanRoot Root, Target[] Targets, long Upda
     public string? FailurePhase { get; init; }
     public CachedTarget[] Entries { get; init; } = Array.Empty<CachedTarget>();
     public string? RootRuntimeId { get; init; }
-    public IEnumerable<Target> Candidates(long now) => Targets;
+    public bool IsUsable(nint foreground, bool desktopHasFocus) =>
+        ScanPolicy.IsUsable(Root.Scope, Foreground, foreground, desktopHasFocus);
 }
 
 public sealed class ScanSession : IScanSession
@@ -95,17 +96,23 @@ public sealed class ScanSession : IScanSession
             type == ControlType.MenuItem || type == ControlType.Slider || type == ControlType.TabItem || type == ControlType.CheckBox ||
             type == ControlType.RadioButton || type == ControlType.ListItem || type == ControlType.TreeItem || type == ControlType.Spinner ||
             type == ControlType.SplitButton || type == ControlType.HeaderItem;
-        if (!NodeRetryPolicy.IsActionable(type is null, type == ControlType.Window, container, strongAction, hasValue, info.IsKeyboardFocusable, typical))
+        if (!ScanPolicy.IsActionable(type == ControlType.Window, container, strongAction, hasValue, info.IsKeyboardFocusable, typical, type is null))
             return new(Rejection: NodeRejection.Type);
         var rect = info.BoundingRectangle;
         if (!info.IsEnabled) return new(Rejection: NodeRejection.Disabled);
-        if (info.IsOffscreen || rect.IsEmpty || !double.IsFinite(rect.X) || !double.IsFinite(rect.Y) ||
-            !double.IsFinite(rect.Width) || !double.IsFinite(rect.Height) || rect.Width < 4 || rect.Height < 4)
-            return new(Rejection: NodeRejection.Visibility);
         var box = new Box(rect.X, rect.Y, rect.Width, rect.Height);
+        if (info.IsOffscreen || !ScanPolicy.IsValidBounds(box)) return new(Rejection: NodeRejection.Visibility);
         if (verifyOcclusion && NativeWindows.RootAt(box.Center) != root.HitWindow) return new(Rejection: NodeRejection.Hit);
+        var headerHeight = 0;
+        if (type == ControlType.Slider && element.Current.FrameworkId == "XAML" &&
+            TreeWalker.ControlViewWalker.GetFirstChild(element) is { } label && label.Current.ControlType == ControlType.Text)
+        {
+            var header = label.Current.BoundingRectangle;
+            if (!header.IsEmpty && header.Top >= rect.Top - 1 && header.Bottom < rect.Bottom - 4)
+                headerHeight = (int)Math.Ceiling(header.Bottom - rect.Top);
+        }
         return new(new(root.Handle + ":" + box, NodeRetryPolicy.Label(info.Name, type?.ProgrammaticName),
-            box.X, box.Y, box.Width, box.Height, root.HitWindow), UnknownType: type is null, IsContainer: container);
+            box.X, box.Y, box.Width, box.Height, root.HitWindow, headerHeight), UnknownType: type is null, IsContainer: container);
     }
 
     public RootScanSnapshot Capture(nint foreground, bool includeTargets = true) => session.Capture(foreground, includeTargets);

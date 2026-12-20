@@ -4,25 +4,10 @@ using System.Runtime.CompilerServices;
 
 namespace Aimpad.Core;
 
-// The UI adapter shares persisted settings with the input engine.
+// UI edits are published to the input thread as isolated settings snapshots.
 public sealed class SettingsViewModel(Settings settings) : INotifyPropertyChanged
 {
-    public static readonly GamepadButton[] ButtonOptions =
-    [
-        GamepadButton.None,
-        GamepadButton.South,
-        GamepadButton.East,
-        GamepadButton.West,
-        GamepadButton.North,
-        GamepadButton.LeftTrigger,
-        GamepadButton.RightTrigger,
-        GamepadButton.LeftShoulder,
-        GamepadButton.RightShoulder,
-        GamepadButton.LeftStickPress,
-        GamepadButton.RightStickPress,
-        GamepadButton.Back,
-        GamepadButton.Start
-    ];
+    public static readonly GamepadButton[] ButtonOptions = Enum.GetValues<GamepadButton>();
 
     private static readonly string[] FixedButtonLabels =
     [
@@ -65,6 +50,7 @@ public sealed class SettingsViewModel(Settings settings) : INotifyPropertyChange
     public bool InvertScroll { get => settings.InvertScroll; set { if (value != InvertScroll) Commit(() => settings.InvertScroll = value); } }
     public bool AutoDetectGameFolders { get => settings.AutoDetectGameFolders; set { if (value != AutoDetectGameFolders) Commit(() => settings.AutoDetectGameFolders = value); } }
     public bool MinimizeOnClose { get => settings.MinimizeOnClose; set { if (value != MinimizeOnClose) Commit(() => settings.MinimizeOnClose = value); } }
+    public bool WheelEnabled { get => settings.WheelEnabled; set { if (value != WheelEnabled) Commit(() => settings.WheelEnabled = value); } }
 
     public int LanguageIndex
     {
@@ -103,11 +89,6 @@ public sealed class SettingsViewModel(Settings settings) : INotifyPropertyChange
         SettingChanged?.Invoke(nameof(Settings.Bindings));
     }
 
-    public void NotifySnapEnabledChanged()
-    {
-        PropertyChanged?.Invoke(this, new(nameof(SnapEnabled)));
-        SettingChanged?.Invoke(nameof(SnapEnabled));
-    }
     public void SetAppFilter(string value, AppFilterMode mode)
     {
         var entry = value.Trim().Trim('"').Trim();
@@ -138,7 +119,7 @@ public sealed class SettingsViewModel(Settings settings) : INotifyPropertyChange
 
     private void Commit(Action change, string? label = null, [CallerMemberName] string property = "")
     {
-        change(); settings.Clamp();
+        change(); settings.ClampValues();
         PropertyChanged?.Invoke(this, new(property));
         if (label is not null) PropertyChanged?.Invoke(this, new(label));
         SettingChanged?.Invoke(property);

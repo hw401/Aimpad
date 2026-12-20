@@ -84,6 +84,30 @@ internal static class RetryCheck
             Poll(11, 500);
             await Until(scanner, () => Running(scanner) && App(scanner)?.Foreground == 11);
         });
+        await Check("键鼠接管释放扫描进程，忽略漂移，手柄唤醒后重新查询同一窗口的焦点", async () =>
+        {
+            using var scanner = Create("success");
+            var handoff = new InputHandoff();
+            void Poll(bool mouse, ControllerState pad = default)
+            {
+                handoff.Poll(pad, .22, mouse, false);
+                scanner.SetPaused(handoff.DesktopActive);
+                scanner.MonitorEditors(!handoff.DesktopActive);
+            }
+            Poll(false);
+            await Until(scanner, () => Running(scanner) && scanner.TryGetEditor(11, out _));
+            Poll(true);
+            Require(!scanner.TryGetEditor(11, out _), "Old focus survived pause");
+            await Until(scanner, () => Stopped(scanner));
+            var before = scanner.Diagnostics;
+            Poll(false, new() { Left = new(.1, 0) });
+            scanner.RequestRefresh(ScanRefreshReason.Input | ScanRefreshReason.Focus | ScanRefreshReason.WindowLifecycle);
+            await Task.Delay(550);
+            Require(Stopped(scanner) && scanner.Diagnostics.FocusQueries == before.FocusQueries, "Drift resumed scans");
+            Poll(false, new() { DPad = new(0, -1) });
+            await Until(scanner, () => Running(scanner) && scanner.TryGetEditor(11, out _));
+            Require(scanner.Diagnostics.FocusQueries > before.FocusQueries, "Reused cached focus");
+        });
         await Check("Steam 兼容模式保留任务栏，输入不触发页面扫描，游戏退出后回到 Steam", async () =>
         {
             var compatibility = true;

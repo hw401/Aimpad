@@ -1,6 +1,18 @@
 namespace Aimpad.Core;
 
 // All desktop coordinates are physical pixels, including on mixed-DPI displays.
+public static class PointerCoordinates
+{
+    // SendInput maps 65536 units across the virtual desktop. Aim at pixel
+    // centers so truncation on the return trip doesn't cost a pixel each tick.
+    public static int Absolute(int pixel, int origin, int extent)
+    {
+        if (extent <= 0) throw new ArgumentOutOfRangeException(nameof(extent));
+        var offset = Math.Clamp((long)pixel - origin, 0, extent - 1);
+        return (int)((offset * 65536 + 32768) / extent);
+    }
+}
+
 public readonly record struct Vec(double X, double Y)
 {
     public override string ToString() => FormattableString.Invariant($"({X}, {Y})");
@@ -21,6 +33,8 @@ public readonly record struct Box(double X, double Y, double Width, double Heigh
 {
     public override string ToString() => FormattableString.Invariant($"({X}, {Y}, {Width}, {Height})");
     public Vec Center => new(X + Width / 2, Y + Height / 2);
+    public bool IsValid => Width > 0 && Height > 0 && double.IsFinite(X) && double.IsFinite(Y) &&
+        double.IsFinite(X + Width) && double.IsFinite(Y + Height);
     public double Area => Math.Max(0, Width) * Math.Max(0, Height);
     public bool Contains(Vec point) => point.X >= X && point.X <= X + Width && point.Y >= Y && point.Y <= Y + Height;
     public const double ContainmentTolerance = 2.0;
@@ -63,7 +77,7 @@ public readonly record struct Box(double X, double Y, double Width, double Heigh
     }
 }
 
-public sealed record Target(string Id, string Name, Box Bounds, nint Window);
+public sealed record Target(string Id, string Name, Box Bounds, nint Window, int SliderHeaderHeight = 0);
 
 public static class SnapSelector
 {
@@ -215,6 +229,10 @@ public static class SnapSelector
     {
         var scale = double.IsFinite(dpiScale) && dpiScale > 0 ? dpiScale : 1.0;
         var bounds = target.Bounds;
+        // WinUI reports the header and track as one element. Keep its full
+        // bounds for navigation, but land below the non-interactive label.
+        if (target.SliderHeaderHeight > 0 && bounds.Height > target.SliderHeaderHeight + 4)
+            bounds = bounds with { Y = bounds.Y + target.SliderHeaderHeight, Height = bounds.Height - target.SliderHeaderHeight };
         var center = bounds.Center;
         var area = bounds.Area;
 

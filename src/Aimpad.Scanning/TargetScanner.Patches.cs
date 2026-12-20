@@ -52,12 +52,9 @@ public sealed partial class TargetScanner
         {
             var id = change.RuntimeId;
             var index = state.IndexOf(id);
-            var invalidVisibility = change.IsEnabled == false || change.IsOffscreen == true;
-            var hasRect = change.X.HasValue && change.Y.HasValue && change.Width.HasValue && change.Height.HasValue;
-            var invalidRect = hasRect && (!double.IsFinite(change.X!.Value) || !double.IsFinite(change.Y!.Value) ||
-                !double.IsFinite(change.Width!.Value) || !double.IsFinite(change.Height!.Value) ||
-                change.Width.Value < 4 || change.Height.Value < 4);
-            if (invalidVisibility || invalidRect)
+            Box? bounds = change.X is double x && change.Y is double y && change.Width is double w && change.Height is double h
+                ? new(x, y, w, h) : null;
+            if (change.IsEnabled == false || change.IsOffscreen == true || bounds is { } rect && !ScanPolicy.IsValidBounds(rect))
             {
                 var changed = Invalidate(state, id, foreground, removeOnly: true);
                 if (change.IsEnabled == false && index >= 0) state.CheckDisabledLater(id);
@@ -69,8 +66,8 @@ public sealed partial class TargetScanner
             if (index >= 0)
             {
                 var existing = state.Committed[index];
-                var newBox = hasRect ? new Box(change.X!.Value, change.Y!.Value, change.Width!.Value, change.Height!.Value) : existing.Target.Bounds;
-                if (hasRect && test is null && !shellOnly && NativeWindows.RootAt(newBox.Center) != state.Root.HitWindow)
+                var newBox = bounds ?? existing.Target.Bounds;
+                if (bounds.HasValue && test is null && !shellOnly && NativeWindows.RootAt(newBox.Center) != state.Root.HitWindow)
                     return Invalidate(state, id, foreground, removeOnly: true);
                 var newName = !string.IsNullOrWhiteSpace(change.Name) ? change.Name : existing.Target.Name;
                 if (newName == existing.Target.Name && newBox == existing.Target.Bounds) return false;

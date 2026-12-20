@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.RegularExpressions;
+using Aimpad.Core;
 using Microsoft.Win32;
 
 namespace Aimpad.App;
@@ -40,7 +41,7 @@ internal static class GameFolderDiscovery
         void TryAdd(string? path)
         {
             if (string.IsNullOrWhiteSpace(path)) return;
-            var cleaned = path.Trim().Replace('/', '\\').TrimEnd('\\');
+            var cleaned = AppFilterPolicy.NormalizePath(path);
             if (cleaned.Length == 0 || !seen.Add(cleaned)) return;
             try { if (Directory.Exists(cleaned)) found.Add(cleaned); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException) { }
@@ -88,7 +89,7 @@ internal static class GameFolderDiscovery
             {
                 using var key = root.OpenSubKey(subKey);
                 if (key?.GetValue(valueName) is string value && !string.IsNullOrWhiteSpace(value))
-                    roots.Add(value.Replace('/', '\\').TrimEnd('\\'));
+                    roots.Add(AppFilterPolicy.NormalizePath(value));
             }
             catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException) { }
         }

@@ -35,12 +35,16 @@ public sealed record NodeRecovery(Dictionary<string, int> Failures, Dictionary<s
 {
     public static NodeRecovery Empty() => new(new(), new());
 
-    // Only the receiving side requests partial snapshots. Keep success order
-    // and first-bounds-wins identical to CollectCachedTargets, even on replay.
-    private sealed class ColdBuffer
+    // Incremental publication and replay must both keep the first target for each rectangle.
+    private sealed class TargetBuffer
     {
         private readonly HashSet<Box> seen = new();
         internal readonly List<CachedTarget> Entries = new();
+        internal TargetBuffer(IEnumerable<NodeReadResult> reads)
+        {
+            foreach (var read in reads) Add(read);
+        }
+
         internal void Add(NodeReadResult read)
         {
             if (read.Target is not { } wire) return;
@@ -49,16 +53,8 @@ public sealed record NodeRecovery(Dictionary<string, int> Failures, Dictionary<s
         }
     }
 
-    private ColdBuffer? partial;
-    internal CachedTarget[] PartialEntries()
-    {
-        if (partial is null)
-        {
-            partial = new();
-            foreach (var read in Reads.Values) partial.Add(read);
-        }
-        return partial.Entries.ToArray();
-    }
+    private TargetBuffer? partial;
+    internal CachedTarget[] PartialEntries() => (partial ??= new(Reads.Values)).Entries.ToArray();
 
     public void Apply(NodeProgress node)
     {
@@ -77,13 +73,7 @@ public sealed record NodeRecovery(Dictionary<string, int> Failures, Dictionary<s
     public int Retries => Failures.Count;
     public int TargetCount => Reads.Values.Count(value => value.Target is not null);
 
-    public Target[] CollectTargets() => CollectCachedTargets().Select(entry => entry.Target).ToArray();
-
-    public CachedTarget[] CollectCachedTargets() => Reads.Values
-        .Where(value => value.Target is not null)
-        .Select(value => new CachedTarget(value.Target!.ToTarget(), value.RuntimeId, value.Ancestors ?? Array.Empty<string>(), value.IsContainer))
-        .DistinctBy(entry => entry.Target.Bounds)
-        .ToArray();
+    internal CachedTarget[] CollectCachedTargets() => new TargetBuffer(Reads.Values).Entries.ToArray();
 
     public int SkippedNodes => Failures.Where(pair => pair.Value >= NodeRetryPolicy.MaximumAttempts)
         .Select(pair => pair.Key.Split('|')[0]).Distinct().Count();
@@ -93,11 +83,11 @@ public sealed record NodeRecovery(Dictionary<string, int> Failures, Dictionary<s
          pair.Key.EndsWith("|FromHandle", StringComparison.Ordinal)));
 }
 
-public sealed record WireTarget(string Id, string Name, double X, double Y, double Width, double Height, long Window)
+public sealed record WireTarget(string Id, string Name, double X, double Y, double Width, double Height, long Window, int SliderHeaderHeight = 0)
 {
     public static WireTarget From(Target value) => new(value.Id, value.Name, value.Bounds.X, value.Bounds.Y,
-        value.Bounds.Width, value.Bounds.Height, value.Window);
-    public Target ToTarget() => new(Id, Name, new(X, Y, Width, Height), (nint)Window);
+        value.Bounds.Width, value.Bounds.Height, value.Window, value.SliderHeaderHeight);
+    public Target ToTarget() => new(Id, Name, new(X, Y, Width, Height), (nint)Window, SliderHeaderHeight);
 }
 
 public sealed record WireScan(bool Complete, int Visited, int PendingDepth,
@@ -134,11 +124,18 @@ public sealed record WireScan(bool Complete, int Visited, int PendingDepth,
     };
 }
 
+public sealed record WireBox(double X, double Y, double Width, double Height)
+{
+    public static WireBox From(Box value) => new(value.X, value.Y, value.Width, value.Height);
+    public Box ToBox() => new(X, Y, Width, Height);
+}
+
 public sealed record UiaMessage(string Kind, long Id = 0, long Handle = 0,
     ScanRefreshReason Reason = ScanRefreshReason.None, WireScan? Scan = null,
     long Attention = 0, bool FocusSubscribed = false, string? Error = null, string? Phase = null,
     NodeProgress? Node = null, bool EventsSubscribed = false, long Cycle = 0,
-    UiChangeEvent? Change = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] bool SubtreeResolved = true)
+    UiChangeEvent? Change = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] bool SubtreeResolved = true,
+    string? EditorId = null, WireBox? EditorBounds = null)
 {
     // Most progress fields are empty. Keep explicit values for parameters whose constructor
     // defaults differ from the CLR defaults (ChildAdded = 0 and unresolved subtree = false).

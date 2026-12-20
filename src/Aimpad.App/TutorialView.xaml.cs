@@ -104,7 +104,7 @@ public sealed partial class TutorialView : UserControl
                 _ => (L.Get("TutorialCompleteTitle"), L.Get("TutorialCompleteInstruction"), L.Get("TutorialCompleteKeyboard"), 288, L.Get("TutorialCompleteHint"))
             };
             var done = step == TutorialStep.Complete;
-            Heading.Text = title;
+            Heading.Text = step == TutorialStep.ContextMenu ? "✕ / A   " + title : title;
             Instruction.Text = instruction;
             Counter.Text = $"{Math.Min(5, (int)step + 1)} / 5";
             StepProgress.Value = (int)step;

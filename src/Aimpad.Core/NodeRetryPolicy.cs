@@ -9,6 +9,4 @@ public static class NodeRetryPolicy
     public const int RecoveryDelayMs = 200;
     public static string Label(string? name, string? typeName) => !string.IsNullOrWhiteSpace(name) ? name :
         !string.IsNullOrWhiteSpace(typeName) ? typeName.Replace("ControlType.", "", StringComparison.Ordinal) : "Undefined";
-    public static bool IsActionable(bool unknownType, bool isWindow, bool isContainer, bool action, bool value, bool focusable, bool typical) =>
-        unknownType || ScanPolicy.IsActionable(isWindow, isContainer, action, value, focusable, typical);
 }
